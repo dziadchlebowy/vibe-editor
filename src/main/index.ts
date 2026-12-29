@@ -472,7 +472,7 @@ function registerIpc(): void {
     const d = mapDir();
     if (!d || !settings.omsiDir) return { ok: false, error: 'Skonfiguruj mapę i folder OMSI.' };
     try {
-      return { ok: true, path: await exportMap(settings.omsiDir, d) };
+      return { ok: true, path: await exportMap(settings.omsiDir, d, (done, total) => win?.webContents.send('export:progress', done, total)) };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }

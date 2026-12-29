@@ -115,6 +115,7 @@ export interface VeApi {
   saveVibeObject(sub: string, req: import('./vibeObject.ts').VibeObjectReq): Promise<OkResult>;
   listVibeObjects(): Promise<import('./vibeObject.ts').PlacedVibe[]>;
   exportMap(): Promise<OkResult & { path?: string }>;
+  onExportProgress(cb: (done: number, total: number) => void): void;
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
   onWindowState(cb: (maximized: boolean) => void): void;

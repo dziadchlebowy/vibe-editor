@@ -2661,7 +2661,23 @@ async function init(): Promise<void> {
 
 void init();
 
+const exportBar = h('progress', { style: 'width:320px' });
+const exportText = h('div', {});
+const exportBox = h('div', { style: 'position:fixed;inset:0;z-index:100;display:grid;place-content:center;gap:8px;background:#0008;color:#fff;text-align:center' }, exportText, exportBar);
+ve.onExportProgress((done, total) => {
+  exportBar.max = total;
+  exportBar.value = done;
+  exportText.textContent = `Eksport mapy: ${done} / ${total} plików (${Math.floor((done * 100) / total)}%)`;
+});
 $('export-btn').addEventListener('click', async () => {
-  const r = await ve.exportMap();
-  alert(r.ok ? `Wyeksportowano do:\n${r.path}` : r.error);
+  exportBar.removeAttribute('value');
+  exportText.textContent = 'Przygotowuję eksport…';
+  document.body.append(exportBox); // zasłona blokuje też drugi klik
+  try {
+    const r = await ve.exportMap();
+    exportBox.remove();
+    alert(r.ok ? `Wyeksportowano do:\n${r.path}` : r.error);
+  } finally {
+    exportBox.remove();
+  }
 });

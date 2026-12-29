@@ -20,7 +20,7 @@ export function vibeObjectsPanel(grid: MapGrid) {
   const sub = input(localStorage.getItem('voPath') ?? 'VibeObjekty'), name = input(''), height = input('6', 'number'), z = input('0', 'number');
   const canvas = h('canvas', { width: 300, height: 220 }), msg = h('div', { class: 'status' });
   const say = (t: string) => { msg.textContent = t; };
-  const which = h('select', { onChange: () => { sel = Number(which.value); sync(); } });
+  const which = h('select', { onChange: () => { sel = Number(which.value); file.value = ''; face2camera(); sync(); } });
   const keys = ['su', 'sv', 'ou', 'ov', 'rot'] as const;
   const fields = keys.map((k) => {
     const i = input('0', 'number');
@@ -31,20 +31,34 @@ export function vibeObjectsPanel(grid: MapGrid) {
   const file = h('input', { type: 'file', accept: '.png,.jpg,.jpeg,.bmp', onChange: async () => {
     const f = file.files?.[0];
     if (!f) return;
-    const n = f.name.replace(/[^\w.-]/g, '_');
-    textures[n] = new Uint8Array(await f.arrayBuffer());
+    const bytes = new Uint8Array(await f.arrayBuffer());
+    const dot = f.name.lastIndexOf('.'), base = f.name.slice(0, dot).replace(/[^\w-]/g, '_'), ext = f.name.slice(dot).toLowerCase();
+    let n = base + ext; // ta sama nazwa, inny obraz → nowy plik, żeby nie podmienić innej ściany
+    for (let i = 2; textures[n] && (textures[n].length !== bytes.length || textures[n].some((v, k) => v !== bytes[k])); i++) n = `${base}_${i}${ext}`;
+    textures[n] = bytes;
     images[n] = await createImageBitmap(f);
     cur().tex = n;
     draw();
   } });
   const turn = h('input', { type: 'range', min: '0', max: '360', value: '30', onInput: () => draw() });
 
+  const mean = (k: 0 | 1) => points.reduce((s, p) => s + p[k] / points.length, 0); // ten sam środek co w .o3d
+  const texName = h('div', {});
+  /** Obraca podgląd tak, żeby wybrana ściana była przodem. */
+  function face2camera(): void {
+    if (!closed || sel >= walls.length) return;
+    const n = points.length, a = points[sel], b = points[(sel + 1) % n];
+    const ccw = points.reduce((s, p, i) => s + p[0] * (points[(i + 1) % n][1] - p[1]) - p[1] * (points[(i + 1) % n][0] - p[0]), 0) > 0;
+    const dir = (Math.atan2(b[1] - a[1], b[0] - a[0]) * 180) / Math.PI + (ccw ? 0 : 180);
+    turn.value = String(Math.round((360 - dir + 20 + 720) % 360));
+  }
   function draw(): void {
+    texName.textContent = `Tekstura płaszczyzny: ${cur().tex || 'brak'}${cur().tex && !images[cur().tex] ? ' (nie znaleziono w folderze texture)' : ''}`;
     const c = canvas.getContext('2d')!;
     c.resetTransform();
     c.clearRect(0, 0, 300, 220);
     if (!closed) return;
-    const o = normalize(points.map(([x, y]): P => [(x - points[0][0]) * 300, (y - points[0][1]) * 300]), walls);
+    const o = normalize(points.map(([x, y]): P => [(x - mean(0)) * 300, (y - mean(1)) * 300]), walls);
     const a = (Number(turn.value) * Math.PI) / 180, H = Number(height.value);
     const rot = ([x, y]: P): P => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
     const pts = o.points.map(rot);
@@ -151,7 +165,7 @@ export function vibeObjectsPanel(grid: MapGrid) {
     row('Ścieżka w Sceneryobjects', sub), row('Nazwa', name), btn('Nowy', () => void run(true)),
     btn('Zamknij obrys', close), btn('Przesuń całość', () => { if (closed) { picked = -2; say('Kliknij nowy środek budynku.'); } }), btn('Cofnij punkt', () => { if (edit) return; const p = points.slice(0, -1); reset(); points = p; grid.setOutline(p, false); }),
     row('Wysokość (m)', height), row('Poziom podstawy Z (m)', z), canvas, row('Obrót podglądu', turn),
-    row('Płaszczyzna', which), row('Tekstura', file),
+    row('Płaszczyzna', which), row('Tekstura', file), texName,
     ...['Szerokość powtórzenia (m)', 'Wysokość powtórzenia (m)', 'Przesunięcie U', 'Przesunięcie V', 'Obrót UV (°)'].map((l, i) => row(l, fields[i])),
     btn('Zapisz i umieść', () => void run(false)), msg);
   return { el, reset, click };

@@ -122,15 +122,38 @@ export function listObjects(omsiDir: string, mapDir: string): PlacedVibe[] {
   return out;
 }
 
-/** Obiekty sprzed pliku .vibe.json: obrys i wysokość z wierzchołków dachu (tekstury trzeba nadać ponownie). */
+/** Obiekty sprzed pliku .vibe.json: obrys, tekstury i UV odczytane z ich własnego .o3d. */
 function fromO3d(b: Buffer) {
-  const points: P[] = [];
-  let height = 0;
-  for (let i = 0, o = 6; i < b.readUInt16LE(4); i++, o += 32) {
-    if (b.readFloatLE(o + 16) !== 1) continue;
-    points.push([b.readFloatLE(o), b.readFloatLE(o + 8)]);
-    height = b.readFloatLE(o + 4);
+  const nv = b.readUInt16LE(4);
+  const verts = Array.from({ length: nv }, (_, i) => Array.from({ length: 8 }, (_, k) => b.readFloatLE(6 + i * 32 + k * 4)));
+  let o = 6 + nv * 32 + 1;
+  const nt = b.readUInt16LE(o);
+  const tris = Array.from({ length: nt }, (_, i) => [0, 1, 2, 3].map((k) => b.readUInt16LE(o + 2 + i * 8 + k * 2)));
+  o += 2 + nt * 8 + 1;
+  const mats: string[] = [];
+  for (let i = 0, n = b.readUInt16LE(o), p = o + 2; i < n; i++) {
+    const len = b[p + 44];
+    mats.push(b.toString('latin1', p + 45, p + 45 + len));
+    p += 45 + len;
   }
-  const f = { tex: '', su: 4, sv: 3, ou: 0, ov: 0, rot: 0 };
-  return { points, height, walls: points.map(() => ({ ...f })), roof: { ...f } };
+  const n = verts.length / 5; // 4 wierzchołki na ścianę + 1 na dach
+  const roofVerts = verts.slice(4 * n);
+  const points = roofVerts.map((v): P => [v[0], v[2]]);
+  const height = roofVerts[0][1];
+  /** Odtwarza parametry UV z gradientów u,v wzdłuż obu osi płaszczyzny. */
+  const face = (tex: string, us: number, vs: number, ut: number, vt: number, ou: number, ov: number) => ({
+    tex, su: 1 / Math.hypot(us, vs), sv: 1 / Math.hypot(ut, vt), ou, ov, rot: Math.round((Math.atan2(vs, us) * 180) / Math.PI),
+  });
+  const walls = points.map((p, i) => {
+    const q = points[(i + 1) % n], len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+    const [a, c, , d] = verts.slice(4 * i, 4 * i + 4).map((v) => [v[6], 1 - v[7]]);
+    return face(mats[tris[2 * i][3]], (c[0] - a[0]) / len, (c[1] - a[1]) / len, (d[0] - a[0]) / height, (d[1] - a[1]) / height, a[0], a[1]);
+  });
+  const t = tris[2 * n];
+  const [a, c, d] = t.slice(0, 3).map((i) => ({ x: verts[i][0], y: verts[i][2], u: verts[i][6], v: 1 - verts[i][7] }));
+  const x1 = c.x - a.x, y1 = c.y - a.y, x2 = d.x - a.x, y2 = d.y - a.y, det = x1 * y2 - x2 * y1;
+  const grad = (k: 'u' | 'v'): P => [((c[k] - a[k]) * y2 - (d[k] - a[k]) * y1) / det, ((d[k] - a[k]) * x1 - (c[k] - a[k]) * x2) / det];
+  const [ux, uy] = grad('u'), [vx, vy] = grad('v');
+  const roof = face(mats[t[3]], ux, vx, uy, vy, a.u - ux * a.x - uy * a.y, a.v - vx * a.x - vy * a.y);
+  return { points, height, walls, roof };
 }
