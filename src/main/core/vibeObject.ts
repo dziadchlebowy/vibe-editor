@@ -1,10 +1,10 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { buildO3d, validOutline, type P, type VibeObjectReq } from '../../shared/vibeObject.ts';
+import { buildO3d, validOutline, type P, type PlacedVibe, type Ref, type VibeObjectReq } from '../../shared/vibeObject.ts';
 import { decodeCfg, encodeCfg, splitLines } from './globalCfg.ts';
 import { maxId } from './pathLink.ts';
 import { readTiles } from './tripRoute.ts';
-import { writeTiles } from './undo.ts';
+import { writeTiles, type TileWrite } from './undo.ts';
 
 const safe = (s: string) => /^[A-Za-z0-9_ -]+$/.test(s) && s.trim() === s;
 
@@ -22,7 +22,7 @@ export function newObject(omsiDir: string, sub: string, name: string): void {
 }
 
 /** points w req są w jednostkach kafli (jak na mapie). Zwraca indeks kafla. */
-export function saveObject(omsiDir: string, mapDir: string, sub: string, req: VibeObjectReq): number {
+export function saveObject(omsiDir: string, mapDir: string, sub: string, req: VibeObjectReq): Ref {
   const dir = objectDir(omsiDir, sub, req.name), sco = path.join(dir, `${req.name}.sco`);
   if (!fs.existsSync(sco) || !fs.readFileSync(sco, 'latin1').includes('[vibeobject]')) throw new Error('Najpierw „Nowy” — brak obiektu ze znacznikiem [vibeobject].');
   if (!validOutline(req.points) || !(req.height > 0) || [...req.walls, req.roof].some((f) => !(f.su > 0 && f.sv > 0))) throw new Error('Błędny obrys (przecięcia?), wysokość lub skala UV.');
@@ -38,24 +38,99 @@ export function saveObject(omsiDir: string, mapDir: string, sub: string, req: Vi
     fs.writeFileSync(path.join(dir, 'texture', file), data);
   }
   fs.writeFileSync(path.join(dir, 'model', `${req.name}.o3d`), buildO3d({ ...req, points: local }));
+  const { points: _p, textures: _t, edit: _e, z: _z, name: _n, ...data } = req;
+  fs.writeFileSync(path.join(dir, `${req.name}.vibe.json`), JSON.stringify({ ...data, points: local }));
   const rel = path.relative(omsiDir, sco).split(path.sep).join('\\');
   fs.writeFileSync(sco, ['[vibeobject]', '', '[friendlyname]', req.name, '', '[groups]', '1', 'VibeObjekty', '', '[mesh]', `${req.name}.o3d`, ''].join('\r\n'));
 
-  const full = path.join(mapDir, tiles[ti].file), dec = decodeCfg(fs.readFileSync(full)), lines = splitLines(dec.text);
-  // ponowny zapis tego samego obiektu nie dubluje go na kaflu
-  if (lines.some((l) => l.trim().toLowerCase() === rel.toLowerCase())) return ti;
-
+  const writes = new Map<number, TileWrite>();
+  const load = (i: number) => {
+    if (!writes.has(i)) {
+      const full = path.join(mapDir, tiles[i].file), dec = decodeCfg(fs.readFileSync(full));
+      writes.set(i, { full, dec, lines: splitLines(dec.text) });
+    }
+    return writes.get(i)!.lines;
+  };
+  const lines = load(ti);
+  const m = (v: number, c: number) => ((v - c + 0.5) * 300).toFixed(3);
+  const pos = [m(cx, tiles[ti].x), m(cy, tiles[ti].y), String(req.z)];
+  let id: number | string;
+  if (req.edit) {
+    const old = load(req.edit.tile);
+    const at = old.findIndex((l, i) => l.trim().toLowerCase() === '[object]' && old[i + 3]?.trim() === req.edit!.id);
+    if (at < 0) throw new Error('Nie znaleziono obiektu na kaflu (zmieniony poza edytorem?).');
+    const rec = old.slice(at, at + 11 + (Number(old[at + 10]) || 0));
+    rec.splice(4, 4, ...pos, '0'); // obrót jest już wliczony w obrys
+    id = req.edit.id;
+    if (req.edit.tile === ti) old.splice(at, rec.length, ...rec);
+    else {
+      old.splice(at, rec.length);
+      lines.push(...rec, '');
+    }
+  } else {
   const cfg = path.join(mapDir, fs.readdirSync(mapDir).find((f) => f.toLowerCase() === 'global.cfg')!);
   const g = decodeCfg(fs.readFileSync(cfg)), gl = splitLines(g.text);
   const at = gl.findIndex((l) => l.trim().toLowerCase() === '[nextidcode]');
-  const id = Math.max(maxId(mapDir, tiles) + 1, at < 0 ? 0 : Number(gl[at + 1]) || 0);
+  id = Math.max(maxId(mapDir, tiles) + 1, at < 0 ? 0 : Number(gl[at + 1]) || 0);
   if (at >= 0) {
     if (!fs.existsSync(`${cfg}.bak`)) fs.copyFileSync(cfg, `${cfg}.bak`);
     gl[at + 1] = String(id + 1);
     fs.writeFileSync(cfg, encodeCfg(gl.join(g.text.includes('\r\n') ? '\r\n' : '\n'), g.encoding, g.bom));
   }
-  const m = (v: number, c: number) => ((v - c + 0.5) * 300).toFixed(3);
-  lines.push('[object]', '0', rel, String(id), m(cx, tiles[ti].x), m(cy, tiles[ti].y), String(req.z), '0', '0', '0', '0', '');
-  writeTiles(new Map([[ti, { full, lines, dec }]]), `VibeObjekt ${req.name}`);
-  return ti;
+    lines.push('[object]', '0', rel, String(id), ...pos, '0', '0', '0', '0', '');
+  }
+  writeTiles(writes, `VibeObjekt ${req.name}`);
+  return { tile: ti, id: String(id) };
+}
+
+/** Wszystkie VibeObjekty stojące na kaflach mapy, z obrysem w jednostkach kafli. */
+export function listObjects(omsiDir: string, mapDir: string): PlacedVibe[] {
+  const out: PlacedVibe[] = [];
+  if (!omsiDir) return out;
+  (readTiles(mapDir) ?? []).forEach((t, tile) => {
+    const full = path.join(mapDir, t.file);
+    if (!fs.existsSync(full)) return;
+    const lines = splitLines(decodeCfg(fs.readFileSync(full)).text);
+    lines.forEach((l, i) => {
+      if (l.trim().toLowerCase() !== '[object]') return;
+      const parts = (lines[i + 2] ?? '').trim().split('\\');
+      const name = parts.at(-2) ?? '';
+      const dir = path.join(omsiDir, ...parts.slice(0, -1));
+      const json = path.join(dir, `${name}.vibe.json`), o3d = path.join(dir, 'model', `${name}.o3d`);
+      let d: Pick<VibeObjectReq, 'points' | 'height' | 'walls' | 'roof'>;
+      try {
+        if (fs.existsSync(json)) d = JSON.parse(fs.readFileSync(json, 'utf-8'));
+        else if (fs.readFileSync(path.join(dir, `${name}.sco`), 'latin1').includes('[vibeobject]')) d = fromO3d(fs.readFileSync(o3d));
+        else return;
+      } catch {
+        return; // zwykły obiekt OMSI albo uszkodzone pliki
+      }
+      const [x, y, z, rot] = [4, 5, 6, 7].map((k) => Number(lines[i + k]));
+      const a = (rot * Math.PI) / 180;
+      const textures: Record<string, Uint8Array> = {};
+      for (const f of [...d.walls, d.roof]) {
+        const file = path.join(dir, 'texture', f.tex);
+        if (f.tex && fs.existsSync(file)) textures[f.tex] = fs.readFileSync(file);
+      }
+      const points = d.points.map(([px, py]): P => [
+        t.x - 0.5 + (x + px * Math.cos(a) + py * Math.sin(a)) / 300,
+        t.y - 0.5 + (y - px * Math.sin(a) + py * Math.cos(a)) / 300,
+      ]);
+      out.push({ ...d, points, z, name, sub: parts.slice(1, -2).join('/'), textures, tile, id: lines[i + 3].trim() });
+    });
+  });
+  return out;
+}
+
+/** Obiekty sprzed pliku .vibe.json: obrys i wysokość z wierzchołków dachu (tekstury trzeba nadać ponownie). */
+function fromO3d(b: Buffer) {
+  const points: P[] = [];
+  let height = 0;
+  for (let i = 0, o = 6; i < b.readUInt16LE(4); i++, o += 32) {
+    if (b.readFloatLE(o + 16) !== 1) continue;
+    points.push([b.readFloatLE(o), b.readFloatLE(o + 8)]);
+    height = b.readFloatLE(o + 4);
+  }
+  const f = { tex: '', su: 4, sv: 3, ou: 0, ov: 0, rot: 0 };
+  return { points, height, walls: points.map(() => ({ ...f })), roof: { ...f } };
 }

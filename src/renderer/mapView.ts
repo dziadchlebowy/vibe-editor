@@ -951,6 +951,11 @@ export class MapGrid {
   }
 
   private outline: { points: [number, number][]; closed: boolean } = { points: [], closed: false };
+  placed: import('../shared/vibeObject.ts').PlacedVibe[] = [];
+  setPlaced(list: MapGrid['placed']): void {
+    this.placed = list;
+    this.draw();
+  }
   setOutline(points: [number, number][], closed: boolean): void {
     this.outline = { points, closed };
     this.draw();
@@ -1512,6 +1517,16 @@ export class MapGrid {
     this.drawRoute(w, hh);
     this.drawLink(w, hh);
     this.drawSplineEdit(w, hh);
+    for (const o of this.placed) {
+      ctx.beginPath();
+      o.points.forEach(([x, y], i) => (i ? ctx.lineTo(this.sx(x, w), this.sy(y, hh)) : ctx.moveTo(this.sx(x, w), this.sy(y, hh))));
+      ctx.closePath();
+      ctx.fillStyle = '#b5651dcc';
+      ctx.fill();
+      ctx.strokeStyle = '#4a2505';
+      ctx.lineWidth = 1;
+      ctx.stroke();
+    }
     ctx.beginPath();
     this.outline.points.forEach(([x, y], i) => {
       if (i) ctx.lineTo(this.sx(x, w), this.sy(y, hh));

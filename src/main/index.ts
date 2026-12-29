@@ -1,4 +1,5 @@
-import { newObject, saveObject } from './core/vibeObject.ts';
+import { exportMap } from './core/exportMap.ts';
+import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
 import { exec, spawn } from 'node:child_process';
@@ -453,11 +454,29 @@ function registerIpc(): void {
     }
   };
   ipcMain.handle('vo:new', (_e, sub: string, name: string) => vibe(() => newObject(settings.omsiDir, sub, name)));
-  ipcMain.handle('vo:save', (_e, sub: string, req: VibeObjectReq) => vibe(() => {
+  ipcMain.handle('vo:save', (_e, sub: string, req: VibeObjectReq) => {
+    let ref: { tile: number; id: string } | undefined;
+    const r = vibe(() => {
     const d = mapDir();
     if (!d) throw new Error('Brak skonfigurowanej mapy.');
-    saveObject(settings.omsiDir, d, sub, req);
-  }));
+    ref = saveObject(settings.omsiDir, d, sub, req);
+    afterSplineWrite(d, [...new Set([ref.tile, req.edit?.tile ?? ref.tile])]);
+  });
+    return { ...r, ref };
+  });
+  ipcMain.handle('vo:list', () => {
+    const d = mapDir();
+    return d ? listObjects(settings.omsiDir, d) : [];
+  });
+  ipcMain.handle('map:export', async () => {
+    const d = mapDir();
+    if (!d || !settings.omsiDir) return { ok: false, error: 'Skonfiguruj mapę i folder OMSI.' };
+    try {
+      return { ok: true, path: await exportMap(settings.omsiDir, d) };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  });
   ipcMain.handle('spl:pick', (_e, x: number, y: number, maxDistM: number) => {
     const d = mapDir();
     return d && [x, y, maxDistM].every(Number.isFinite) ? pickSplinePoints(d, x, y, maxDistM) : [];

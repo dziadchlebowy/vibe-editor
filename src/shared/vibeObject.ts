@@ -1,7 +1,9 @@
 export type P = [number, number];
 /** su/sv: metry na jedno powtórzenie, ou/ov: przesunięcie, rot: stopnie */
 export interface Face { tex: string; su: number; sv: number; ou: number; ov: number; rot: number }
-export interface VibeObjectReq { name: string; points: P[]; height: number; z: number; walls: Face[]; roof: Face; textures: Record<string, Uint8Array> }
+export interface VibeObjectReq { name: string; points: P[]; height: number; z: number; walls: Face[]; roof: Face; textures: Record<string, Uint8Array>; edit?: Ref }
+export interface Ref { tile: number; id: string }
+export interface PlacedVibe extends VibeObjectReq, Ref { sub: string }
 
 const cross = (a: P, b: P, c: P) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
 const area = (p: P[]) => p.reduce((s, a, i) => s + cross([0, 0], a, p[(i + 1) % p.length]), 0) / 2;

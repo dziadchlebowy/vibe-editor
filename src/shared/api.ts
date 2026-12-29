@@ -113,6 +113,8 @@ export interface VeApi {
   /** Okno bez natywnej ramki (motyw XP): własne przyciski minimalizuj / maksymalizuj / zamknij. */
   newVibeObject(sub: string, name: string): Promise<OkResult>;
   saveVibeObject(sub: string, req: import('./vibeObject.ts').VibeObjectReq): Promise<OkResult>;
+  listVibeObjects(): Promise<import('./vibeObject.ts').PlacedVibe[]>;
+  exportMap(): Promise<OkResult & { path?: string }>;
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
   onWindowState(cb: (maximized: boolean) => void): void;

@@ -1,12 +1,20 @@
 import { h } from './dom.ts';
-import { normalize, uv, validOutline, type Face, type P } from '../shared/vibeObject.ts';
+import { normalize, uv, validOutline, type Face, type P, type PlacedVibe, type Ref } from '../shared/vibeObject.ts';
 import type { MapGrid } from './mapView.ts';
 
 const face = (): Face => ({ tex: '', su: 4, sv: 3, ou: 0, ov: 0, rot: 0 });
 
+function inside(x: number, y: number, p: P[]): boolean {
+  return p.reduce((odd, a, i) => {
+    const b = p[(i + 1) % p.length];
+    return (a[1] > y) !== (b[1] > y) && x < a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]) ? !odd : odd;
+  }, false);
+}
+
 export function vibeObjectsPanel(grid: MapGrid) {
   let points: P[] = [], walls: Face[] = [], roof = face(), sel = 0, closed = false;
   const textures: Record<string, Uint8Array> = {}, images: Record<string, ImageBitmap> = {};
+  let edit: Ref | undefined, picked = -1; // picked: -1 nic, -2 cały budynek
   const cur = () => (sel < walls.length ? walls[sel] : roof);
   const input = (value: string, type = 'text') => h('input', { type, value, style: 'width:100%' });
   const sub = input(localStorage.getItem('voPath') ?? 'VibeObjekty'), name = input(''), height = input('6', 'number'), z = input('0', 'number');
@@ -76,7 +84,8 @@ export function vibeObjectsPanel(grid: MapGrid) {
     draw();
   }
   function reset(): void {
-    points = []; walls = []; roof = face(); sel = 0; closed = false;
+    points = []; walls = []; roof = face(); sel = 0; closed = false; edit = undefined; picked = -1;
+    for (const k of Object.keys(textures)) { delete textures[k]; delete images[k]; }
     which.replaceChildren();
     grid.setOutline([], false);
     draw();
@@ -85,16 +94,54 @@ export function vibeObjectsPanel(grid: MapGrid) {
     if (!validOutline(points)) return say('Obrys: min. 3 punkty, bez przecięć.');
     closed = true;
     walls = points.map(face);
+    showFaces();
+  }
+  function showFaces(): void {
     which.replaceChildren(...[...walls.map((_, i) => `Ściana ${i + 1}`), 'Dach'].map((t, i) => h('option', { value: String(i) }, t)));
     grid.setOutline(points, true);
     sync();
   }
+  async function open(o: PlacedVibe): Promise<void> {
+    reset();
+    ({ roof } = o);
+    points = [...o.points]; walls = o.walls; closed = true; edit = { tile: o.tile, id: o.id };
+    sub.value = o.sub; name.value = o.name; height.value = String(o.height); z.value = String(o.z);
+    for (const [n, bytes] of Object.entries(o.textures)) {
+      textures[n] = bytes;
+      images[n] = await createImageBitmap(new Blob([new Uint8Array(bytes)]));
+    }
+    showFaces();
+    say(`Edycja „${o.name}”: klik w narożnik, potem w nowe miejsce.`);
+  }
+  function click(x: number, y: number): void {
+    const hit = grid.placed.find((o) => o.id !== edit?.id && inside(x, y, o.points));
+    if (picked !== -1) {
+      const c = points.reduce((s, p): P => [s[0] + p[0] / points.length, s[1] + p[1] / points.length], [0, 0] as P);
+      const next = points.map((p, i): P => (picked === -2 ? [p[0] + x - c[0], p[1] + y - c[1]] : i === picked ? [x, y] : p));
+      if (!validOutline(next)) return say('Obrys nie może się przecinać.');
+      points = next;
+      picked = -1;
+      grid.setOutline(points, true);
+      draw();
+    } else if (closed) {
+      picked = points.findIndex((p) => Math.hypot(p[0] - x, p[1] - y) * 300 < 2);
+      if (picked >= 0) say('Kliknij nowe położenie narożnika.');
+      else if (hit) void open(hit);
+    } else if (!points.length && hit) void open(hit);
+    else {
+      points.push([x, y]);
+      grid.setOutline(points, false);
+    }
+  }
   async function run(create: boolean): Promise<void> {
     if (!create && !closed) return say('Najpierw zamknij obrys.');
     const r = create ? await window.ve.newVibeObject(sub.value, name.value)
-      : await window.ve.saveVibeObject(sub.value, { name: name.value, points, walls, roof, textures, height: Number(height.value), z: Number(z.value) });
+      : await window.ve.saveVibeObject(sub.value, { edit, name: name.value, points, walls, roof, textures, height: Number(height.value), z: Number(z.value) });
     say(r.ok ? (create ? 'Utworzono. Klikaj na mapie narożniki.' : 'Zapisano obiekt na kaflu.') : r.error ?? 'Błąd');
-    if (r.ok && create) reset();
+    if (!r.ok) return;
+    if (create) reset();
+    else if ('ref' in r) edit = r.ref as Ref;
+    grid.setPlaced(await window.ve.listVibeObjects());
   }
   const row = (label: string, el: HTMLElement) => h('label', { style: 'display:block' }, label, el);
   const btn = (label: string, onClick: () => void) => h('button', { class: 'btn', onClick }, label);
@@ -102,10 +149,10 @@ export function vibeObjectsPanel(grid: MapGrid) {
   sub.addEventListener('change', () => localStorage.setItem('voPath', sub.value));
   const el = h('div', { style: 'position:absolute;right:8px;top:8px;bottom:8px;width:320px;overflow:auto;padding:8px;background:#ece9d8;color:#000;border:1px solid #316ac5' },
     row('Ścieżka w Sceneryobjects', sub), row('Nazwa', name), btn('Nowy', () => void run(true)),
-    btn('Zamknij obrys', close), btn('Cofnij punkt', () => { const p = points.slice(0, -1); reset(); points = p; grid.setOutline(p, false); }),
+    btn('Zamknij obrys', close), btn('Przesuń całość', () => { if (closed) { picked = -2; say('Kliknij nowy środek budynku.'); } }), btn('Cofnij punkt', () => { if (edit) return; const p = points.slice(0, -1); reset(); points = p; grid.setOutline(p, false); }),
     row('Wysokość (m)', height), row('Poziom podstawy Z (m)', z), canvas, row('Obrót podglądu', turn),
     row('Płaszczyzna', which), row('Tekstura', file),
     ...['Szerokość powtórzenia (m)', 'Wysokość powtórzenia (m)', 'Przesunięcie U', 'Przesunięcie V', 'Obrót UV (°)'].map((l, i) => row(l, fields[i])),
     btn('Zapisz i umieść', () => void run(false)), msg);
-  return { el, reset, click: (x: number, y: number) => { if (!closed) { points.push([x, y]); grid.setOutline(points, false); } } };
+  return { el, reset, click };
 }

@@ -2205,6 +2205,7 @@ async function refreshMap(): Promise<void> {
   mapGrid.setSplines(splinesData);
   mapGrid.setStops(await ve.getMapStops());
   mapGrid.setObjPaths(await ve.getMapObjPaths());
+  mapGrid.setPlaced(await ve.listVibeObjects());
   await applyMapSettings();
   roadsView.setCatalog(catalog);
   objectsView.setCatalog(catalog);
@@ -2659,3 +2660,8 @@ async function init(): Promise<void> {
 }
 
 void init();
+
+$('export-btn').addEventListener('click', async () => {
+  const r = await ve.exportMap();
+  alert(r.ok ? `Wyeksportowano do:\n${r.path}` : r.error);
+});
