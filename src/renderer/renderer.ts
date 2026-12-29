@@ -1,3 +1,4 @@
+import { vibeObjectsPanel } from './vibeObjects.ts';
 import { arcEnd, arcPoints } from '../shared/arcs.ts';
 import { projectOnLine } from '../shared/geo.ts';
 import { moveSplines, newSpline, newSplineStartAt, splineEndPose, splineEndZ, type EditSpline, type NewSplineGeom, type NewSplineStart } from '../shared/splineEdit.ts';
@@ -1228,12 +1229,14 @@ async function openTripRouteOnMap(tripFile: string): Promise<void> {
 
 // --- tryby zakładki „Mapa i trasy” ------------------------------------------------
 
-type MapMode = 'view' | 'routes' | 'links' | 'splines';
+type MapMode = 'view' | 'routes' | 'links' | 'splines' | 'objects';
+let vibePanel: ReturnType<typeof vibeObjectsPanel>;
 let mapMode: MapMode = 'view';
 let modeButtons: Record<MapMode, HTMLButtonElement>;
 let modeBars: Record<MapMode, HTMLElement>;
 
 const MODE_INFO: Record<MapMode, { label: string; title: string }> = {
+  objects: { label: '🏠 VibeObjekty', title: 'Tworzenie własnych budynków OMSI' },
   view: { label: '🗺️ Przegląd', title: 'Przeglądanie mapy: warstwy, edycja parametrów przystanków, pinezki do zadań' },
   routes: { label: '🚌 Trasy kursów', title: 'Trasa kursu z pliku .ttr z przystankami; edycja trasy i przypisywanie przystanków do odcinków' },
   links: { label: '🔗 Łączenia ścieżek', title: 'Tworzenie łączeń (spline invis_street) między węzłami ścieżek ruchu' },
@@ -1250,6 +1253,11 @@ function setMapMode(m: MapMode): void {
   if (mapMode === 'links') resetLink(true);
   if (mapMode === 'splines') resetSpl(true);
   if (mapMode === 'view') setPinMode(false);
+  if (mapMode === 'objects') {
+    vibePanel.reset();
+    vibePanel.el.remove();
+    mapGrid.setLinkMode(false);
+  }
   mapMode = m;
   for (const k of Object.keys(MODE_INFO) as MapMode[]) {
     modeButtons[k].classList.toggle('active', k === m);
@@ -1258,6 +1266,12 @@ function setMapMode(m: MapMode): void {
   // zaznaczanie kafli i ich szczegóły tylko w trybie „Przegląd”
   mapGrid.setTileSelection(m === 'view');
   if (m === 'routes') applyRoute();
+  if (m === 'objects') {
+    mapGrid.setLinkMode(true); // klik zwraca punkt mapy
+    vibePanel ??= vibeObjectsPanel(mapGrid);
+    mapGrid.el.style.position = 'relative';
+    mapGrid.el.append(vibePanel.el);
+  }
   if (m === 'links') {
     enableLayers(['splines', 'paths']);
     mapGrid.setLinkMode(true);
@@ -2072,7 +2086,7 @@ function mountMapTab(): void {
     },
     onRouteClick: (c) => void onRouteMapClick(c),
     onRouteHover: (c) => onRouteMapHover(c),
-    onLinkClick: (c) => void onLinkMapClick(c),
+    onLinkClick: (c) => mapMode === 'objects' ? vibePanel.click(c.x, c.y) : void onLinkMapClick(c),
     onLinkHover: (c) => onLinkMapHover(c),
     onSplineClick: (c) => void onSplClick(c),
     onSplineMove: (c) => onSplMove(c),
@@ -2150,15 +2164,18 @@ function mountMapTab(): void {
   modeBars.routes = h('div', { class: 'route-bar mode-bar' }, h('div', { class: 'toolbar' }, h('span', {}, 'Trasa kursu:'), routeSelect, editBtn), routeInfo);
   modeBars.links = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Kliknij węzły (końce ścieżek) do połączenia — szczegóły w panelu po prawej.'));
   modeBars.splines = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Zaznacz końce splinów: G — przesuń, Z — wysokość, N — nowy spline.'));
+  modeBars.objects = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Nowy → klikaj narożniki → Zamknij obrys → tekstury → Zapisz.'));
+  modeBars.objects.hidden = true;
   modeBars.routes.hidden = true;
   modeBars.links.hidden = true;
   modeBars.splines.hidden = true;
   root.append(
-    h('div', { class: 'toolbar mode-switch' }, modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines),
+    h('div', { class: 'toolbar mode-switch' }, modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines, modeButtons.objects),
     modeBars.view,
     modeBars.routes,
     modeBars.links,
     modeBars.splines,
+    modeBars.objects,
     h(
       'div',
       { class: 'toolbar' },

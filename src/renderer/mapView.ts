@@ -950,6 +950,12 @@ export class MapGrid {
     this.refresh();
   }
 
+  private outline: { points: [number, number][]; closed: boolean } = { points: [], closed: false };
+  setOutline(points: [number, number][], closed: boolean): void {
+    this.outline = { points, closed };
+    this.draw();
+  }
+
   setMode(mode: GridMode): void {
     this.opts.mode = mode;
     this.refresh();
@@ -1506,6 +1512,17 @@ export class MapGrid {
     this.drawRoute(w, hh);
     this.drawLink(w, hh);
     this.drawSplineEdit(w, hh);
+    ctx.beginPath();
+    this.outline.points.forEach(([x, y], i) => {
+      if (i) ctx.lineTo(this.sx(x, w), this.sy(y, hh));
+      else ctx.moveTo(this.sx(x, w), this.sy(y, hh));
+      ctx.fillStyle = '#e00';
+      ctx.fillRect(this.sx(x, w) - 3, this.sy(y, hh) - 3, 6, 6);
+    });
+    if (this.outline.closed) ctx.closePath();
+    ctx.strokeStyle = '#e00';
+    ctx.lineWidth = 2;
+    ctx.stroke();
 
     if (this.selectedTile && this.opts.mode === 'info' && this.tileSelect) {
       const left = this.sx(this.selectedTile.x - 0.5, w);

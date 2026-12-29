@@ -1,3 +1,5 @@
+import { newObject, saveObject } from './core/vibeObject.ts';
+import type { VibeObjectReq } from '../shared/vibeObject.ts';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
 import { exec, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -442,6 +444,20 @@ function registerIpc(): void {
     if (r.ok && r.tiles) afterSplineWrite(d, r.tiles);
     return r;
   });
+  const vibe = (fn: () => void) => {
+    try {
+      fn();
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  };
+  ipcMain.handle('vo:new', (_e, sub: string, name: string) => vibe(() => newObject(settings.omsiDir, sub, name)));
+  ipcMain.handle('vo:save', (_e, sub: string, req: VibeObjectReq) => vibe(() => {
+    const d = mapDir();
+    if (!d) throw new Error('Brak skonfigurowanej mapy.');
+    saveObject(settings.omsiDir, d, sub, req);
+  }));
   ipcMain.handle('spl:pick', (_e, x: number, y: number, maxDistM: number) => {
     const d = mapDir();
     return d && [x, y, maxDistM].every(Number.isFinite) ? pickSplinePoints(d, x, y, maxDistM) : [];

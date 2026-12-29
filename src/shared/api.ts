@@ -111,6 +111,8 @@ export interface VeApi {
   saveTripRoute(tripFile: string, segments: RouteSegment[], stations: StationEdits): Promise<OkResult>;
 
   /** Okno bez natywnej ramki (motyw XP): własne przyciski minimalizuj / maksymalizuj / zamknij. */
+  newVibeObject(sub: string, name: string): Promise<OkResult>;
+  saveVibeObject(sub: string, req: import('./vibeObject.ts').VibeObjectReq): Promise<OkResult>;
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
   onWindowState(cb: (maximized: boolean) => void): void;
