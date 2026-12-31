@@ -2767,15 +2767,17 @@ $('export-btn').addEventListener('click', async () => {
   const friendly = h('input', { type: 'text', value: meta.friendlyname });
   const desc = h('textarea', { rows: 6 });
   desc.value = meta.description;
+  const addDate = h('input', { type: 'checkbox', checked: localStorage.getItem('exportDate') !== 'off' });
   const field = (label: string, el: HTMLElement) => h('div', { class: 'field' }, h('label', {}, label), el);
   const actions = h('div', { class: 'modal-actions' });
   const close = openModal(h('div', {}, h('h3', {}, 'Eksport do OMSI'), field('Nazwa (także nazwa folderu)', name),
-    field('Friendlyname', friendly), field('Opis', desc), h('div', { class: 'hint' }, 'Zmiany trafiają tylko do tej kopii.'), actions), true);
+    field('Friendlyname', friendly), field('Opis', desc), h('label', { class: 'check' }, addDate, 'Dopisz datę do nazwy folderu (- VE RRMMDD_GGMMSS)'), h('div', { class: 'hint' }, 'Zmiany trafiają tylko do tej kopii.'), actions), true);
   actions.append(
     h('button', { class: 'btn', onClick: () => close() }, 'Anuluj'),
     h('button', { class: 'btn primary', onClick: () => {
       close();
-      void runExport({ name: name.value, friendlyname: friendly.value, description: desc.value });
+      localStorage.setItem('exportDate', addDate.checked ? 'on' : 'off');
+      void runExport({ addDate: addDate.checked, name: name.value, friendlyname: friendly.value, description: desc.value });
     } }, 'Eksportuj'),
   );
 });
