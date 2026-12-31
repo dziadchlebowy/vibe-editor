@@ -4,6 +4,7 @@ import type { MapGrid } from './mapView.ts';
 export function rotatePanel(grid: MapGrid) {
   let points: [number, number][] = [], closed = false;
   const num = () => h('input', { type: 'number', value: '0', step: '1' });
+  const addTiles = h('input', { type: 'checkbox', checked: true });
   const angle = num(), dx = num(), dy = num(), msg = h('div', { class: 'status' });
   const say = (t: string) => { msg.textContent = t; msg.style.whiteSpace = 'pre-line'; };
   const show = () => {
@@ -20,7 +21,7 @@ export function rotatePanel(grid: MapGrid) {
     apply.dataset.sure = '';
     apply.textContent = 'Obróć';
     say('Pracuję…');
-    const r = await window.ve.rotateArea({ poly: points, angle: Number(angle.value), dx: Number(dx.value), dy: Number(dy.value), dryRun });
+    const r = await window.ve.rotateArea({ poly: points, angle: Number(angle.value), dx: Number(dx.value), dy: Number(dy.value), dryRun, addTiles: addTiles.checked });
     if (!r.ok) return say(r.error ?? 'Błąd');
     const text = [`${dryRun ? 'Próba' : 'Gotowe'}: obiekty ${r.objects}, spliny ${r.splines}, zmiana kafla ${r.moved}.`, ...r.warnings, r.backup ? `Kopia: ${r.backup}` : ''].join('\n');
     if (!dryRun) reset();
@@ -33,7 +34,7 @@ export function rotatePanel(grid: MapGrid) {
     h('fieldset', {}, h('legend', {}, '1. Obszar — klikaj na mapie'),
       btn('Zamknij obszar', () => { if (points.length < 3) return say('Min. 3 punkty.'); closed = true; show(); }), btn('Od nowa', reset)),
     h('fieldset', {}, h('legend', {}, '2. Obrót wokół środka obszaru'),
-      row('Kąt (°, przeciwnie do zegara)', angle), row('Przesunięcie na wschód (m)', dx), row('Przesunięcie na północ (m)', dy)),
+      row('Kąt (°, przeciwnie do zegara)', angle), row('Przesunięcie na wschód (m)', dx), row('Przesunięcie na północ (m)', dy), h('label', { class: 'tt-check' }, addTiles, 'Dodaj brakujące kafle')),
     h('fieldset', {}, h('legend', {}, '3. Wykonanie'), btn('Sprawdź (nic nie zapisuje)', () => void run(true)), apply),
     msg);
   return { el, reset, click: (x: number, y: number) => { if (!closed) { points.push([x, y]); show(); } } };

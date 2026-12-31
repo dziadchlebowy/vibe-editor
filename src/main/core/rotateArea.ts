@@ -4,7 +4,7 @@ import { decodeCfg, encodeCfg, splitLines } from './globalCfg.ts';
 import { readTiles } from './tripRoute.ts';
 
 /** poly w jednostkach kafli (jak na mapie); angle w stopniach przeciwnie do zegara; dx, dy w metrach. */
-export interface RotateReq { poly: [number, number][]; angle: number; dx: number; dy: number; dryRun: boolean }
+export interface RotateReq { poly: [number, number][]; angle: number; dx: number; dy: number; dryRun: boolean; addTiles?: boolean }
 export interface RotateReport { ok: boolean; error?: string; objects: number; splines: number; moved: number; warnings: string[]; backup?: string }
 
 const KEY = /^\[(object|attachobj|spline|spline_h|splineattachement|splineattachement_repeater)\]$/i;
@@ -36,7 +36,37 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
   const a = (req.angle * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
   const move = (x: number, y: number) => [cx + (x - cx) * cos - (y - cy) * sin + req.dx, cy + (x - cx) * sin + (y - cy) * cos + req.dy];
   const turn = (h: number) => ((h - req.angle) % 360 + 360) % 360;
-  const tileAt = (x: number, y: number) => tiles.findIndex((t) => t.x === Math.floor(x / 300) && t.y === Math.floor(y / 300));
+  const added: { x: number; y: number; file: string; terrain?: Buffer }[] = [];
+  /** Indeks kafla pod punktem; brakujący kafel dopisuje na koniec listy (stare indeksy zostają). */
+  const tileAt = (x: number, y: number): number => {
+    const tx = Math.floor(x / 300), ty = Math.floor(y / 300);
+    const found = tiles.findIndex((t) => t.x === tx && t.y === ty);
+    const template = docs.findIndex((d) => d);
+    if (found >= 0 || !req.addTiles || template < 0) return found;
+    const file = `tile_${tx}_${ty}.map`, full = path.join(mapDir, file);
+    if (fs.existsSync(full)) return -1; // pliku spoza global.cfg nie nadpisujemy
+    const src = docs[template]!;
+    const v = src.lines.findIndex((l) => l.trim().toLowerCase() === '[version]');
+    const head = ['[version]', src.lines[v + 1] ?? '14', ''];
+    if (src.lines.some((l) => l.trim().toLowerCase() === '[terrain]')) head.push('[terrain]', '');
+    // płaski teren na średniej wysokości najbliższego kafla
+    const near = tiles.map((t, i) => ({ full: `${path.join(mapDir, t.file)}.terrain`, d: Math.hypot(t.x - tx, t.y - ty), i }))
+      .filter((n) => n.i < all.length && fs.existsSync(n.full)).sort((p, q) => p.d - q.d)[0];
+    let terrain: Buffer | undefined;
+    if (near) {
+      terrain = Buffer.from(fs.readFileSync(near.full));
+      const count = Math.floor((terrain.length - 4) / 4);
+      let sum = 0;
+      for (let i = 0; i < count; i++) sum += terrain.readFloatLE(4 + i * 4);
+      for (let i = 0; i < count; i++) terrain.writeFloatLE(sum / count, 4 + i * 4);
+    }
+    added.push({ x: tx, y: ty, file, terrain });
+    tiles.push({ x: tx, y: ty, file } as (typeof tiles)[number]);
+    docs.push({ full, dec: src.dec, lines: [], eol: src.eol, changed: true });
+    heads.push(head);
+    out.push([]);
+    return tiles.length - 1;
+  };
   const moved = new Map<string, number>(); // ID → nowy kafel (do TTData i punktów startowych)
   let outside = 0;
 
@@ -155,6 +185,12 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
       .forEach((v, n) => set(cfg, cfg.lines, i + 3 + n, v));
   }
 
+  for (const t of added) cfg.lines.push('[map]', String(t.x), String(t.y), t.file, '');
+  if (added.length) {
+    cfg.changed = true;
+    rep.warnings.push(`Nowe kafle (${added.length}, płaski teren): ${added.map((t) => `${t.x},${t.y}`).join('; ')}`);
+  }
+
   rep.ok = true;
   if (req.dryRun) return rep;
   docs.forEach((d, ti) => {
@@ -165,8 +201,9 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
   for (const d of changed) {
     const copy = path.join(rep.backup, path.relative(mapDir, d.full));
     fs.mkdirSync(path.dirname(copy), { recursive: true });
-    fs.copyFileSync(d.full, copy);
+    if (fs.existsSync(d.full)) fs.copyFileSync(d.full, copy);
   }
   for (const d of changed) fs.writeFileSync(d.full, encodeCfg(d.lines.join(d.eol), d.dec.encoding, d.dec.bom));
+  for (const t of added) if (t.terrain) fs.writeFileSync(`${path.join(mapDir, t.file)}.terrain`, t.terrain);
   return rep;
 }
