@@ -1,61 +1,96 @@
+/**
+ * Deformacja mapy przy przesuwaniu punktów siatki ulic.
+ * Współrzędne: metry świata, x na wschód, y na północ; azymut w ° zgodnie z zegarem od północy.
+ */
+import { angDelta, deg, rad, type PlannedArc } from '../../shared/arcs.ts';
 import type { VibeGridData } from '../../shared/vibeGrid.ts';
-import { arcEnd, deg, rad, type PlannedArc } from '../../shared/arcs.ts';
 
 export type Warp = (x: number, y: number) => [number, number];
 
+/** Odcinek ulicy (albo samotny punkt: a = b) z przesunięciem obu końców. */
+interface Seg { ax: number; ay: number; bx: number; by: number; adx: number; ady: number; bdx: number; bdy: number; reach: number }
+
 /**
- * Pole przesunięć (metry świata) z różnicy dwóch siatek. Odległościowo ważona interpolacja po odcinkach ulic
- * i punktach: na linii przesunięcie jest dokładne, a dalej niż radius zanika do zera.
+ * Geometria przy przesuniętej ulicy idzie razem z nią (przesunięcie interpolowane wzdłuż odcinka), a nieprzesunięte
+ * punkty i ulice trzymają swoje otoczenie w miejscu. Do `radius` metrów od przesuwanej ulicy efekt jest pełny, dalej
+ * płynnie zanika do zera.
  */
 export function gridWarp(before: VibeGridData, after: VibeGridData, radius: number): Warp {
   const old = new Map(before.points.map((p) => [p.id, p]));
-  const node = new Map(after.points.flatMap((p) => {
-    const o = old.get(p.id);
-    return o ? [[p.id, { x: (o.x + 0.5) * 300, y: (o.y + 0.5) * 300, dx: (p.x - o.x) * 300, dy: (p.y - o.y) * 300 }] as const] : [];
+  const metres = (u: number) => (u + 0.5) * 300;
+  const nodes = new Map(after.points.map((p) => {
+    const o = old.get(p.id) ?? p;
+    return [p.id, { x: metres(o.x), y: metres(o.y), dx: (p.x - o.x) * 300, dy: (p.y - o.y) * 300 }];
   }));
-  const segs = before.lines.flatMap((l) => l.points.slice(1).flatMap((id, i) => {
-    const a = node.get(l.points[i]), b = node.get(id);
-    return a && b ? [[a, b] as const] : [];
-  }));
-  for (const n of node.values()) segs.push([n, n]);
+  const segs: Seg[] = [];
+  const used = new Set<string>();
+  const add = (i: string, j: string): void => {
+    const a = nodes.get(i), b = nodes.get(j);
+    if (!a || !b) return;
+    used.add(i).add(j);
+    const shift = Math.max(Math.hypot(a.dx, a.dy), Math.hypot(b.dx, b.dy));
+    // strefa zaniku co najmniej 2× przesunięcie, żeby geometria nie zawijała się na siebie
+    const reach = shift > 1e-6 ? Math.max(radius, 2 * shift) : 0;
+    segs.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, adx: a.dx, ady: a.dy, bdx: b.dx, bdy: b.dy, reach });
+  };
+  for (const l of after.lines) for (let i = 1; i < l.points.length; i++) add(l.points[i - 1], l.points[i]);
+  for (const id of nodes.keys()) if (!used.has(id)) add(id, id);
+
   return (x, y) => {
-    let sw = 0, sx = 0, sy = 0, near = Infinity;
-    for (const [a, b] of segs) {
-      const vx = b.x - a.x, vy = b.y - a.y;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * vx + (y - a.y) * vy) / (vx * vx + vy * vy || 1)));
-      const d = Math.hypot(x - a.x - vx * t, y - a.y - vy * t);
-      if (d >= radius) continue;
+    let sum = 0, dx = 0, dy = 0, strength = 0;
+    for (const s of segs) {
+      const vx = s.bx - s.ax, vy = s.by - s.ay, len2 = vx * vx + vy * vy;
+      const t = len2 ? Math.max(0, Math.min(1, ((x - s.ax) * vx + (y - s.ay) * vy) / len2)) : 0;
+      const d = Math.hypot(x - s.ax - t * vx, y - s.ay - t * vy);
       const w = 1 / (d * d + 1e-6);
-      near = Math.min(near, d);
-      sw += w;
-      sx += w * (a.dx + (b.dx - a.dx) * t);
-      sy += w * (a.dy + (b.dy - a.dy) * t);
+      sum += w;
+      dx += w * (s.adx + (s.bdx - s.adx) * t);
+      dy += w * (s.ady + (s.bdy - s.ady) * t);
+      if (s.reach) {
+        const k = Math.max(0, Math.min(1, (d - radius) / s.reach));
+        strength = Math.max(strength, 1 - k * k * (3 - 2 * k));
+      }
     }
-    if (!sw) return [x, y];
-    const q = near / radius, fade = 1 - q * q * (3 - 2 * q);
-    return [x + (sx / sw) * fade, y + (sy / sw) * fade];
+    return strength ? [x + (strength * dx) / sum, y + (strength * dy) / sum] : [x, y];
   };
 }
 
-/** Nowy łuk przez przekształcone: początek, środek i koniec starego. */
-export function warpArc(a: PlannedArc, warp: Warp): PlannedArc {
-  const half = arcEnd({ ...a, length: a.length / 2 }), end = arcEnd(a);
-  const s = warp(a.x, a.y), m = warp(half.x, half.y), e = warp(end.x, end.y);
-  const ux = e[0] - s[0], uy = e[1] - s[1], c = Math.hypot(ux, uy);
-  if (c < 0.01) return { ...a, x: s[0], y: s[1] };
-  const left = ((m[0] - s[0]) * -uy + (m[1] - s[1]) * ux) / c;
-  const theta = 2 * Math.atan((2 * left) / c);
-  const flat = Math.abs(theta) < 1e-4;
-  return {
-    x: s[0], y: s[1],
-    heading: (deg(Math.atan2(ux, uy) - theta) + 360) % 360,
-    length: flat ? c : (c * theta) / Math.sin(theta),
-    radius: flat ? 0 : c / (2 * Math.sin(theta)),
-  };
-}
-
-/** Zmiana azymutu (°) w punkcie. */
+/** Zmiana azymutu (°, zgodnie z zegarem) wywołana deformacją w punkcie. */
 export function warpTurn(warp: Warp, x: number, y: number): number {
-  const a = warp(x, y), b = warp(x, y + 0.5);
-  return deg(Math.atan2(b[0] - a[0], b[1] - a[1]));
+  const e = 0.5;
+  const [w, east, s, north] = [warp(x - e, y), warp(x + e, y), warp(x, y - e), warp(x, y + e)];
+  // średni obrót lokalny z obu osi (samo ścinanie się znosi)
+  return deg(Math.atan2((north[0] - s[0]) - (east[1] - w[1]), (east[0] - w[0]) + (north[1] - s[1])));
+}
+
+/**
+ * Łuk po deformacji: przechodzi przez przesunięty początek, środek i koniec. Końce wspólne z sąsiednimi splinami
+ * trafiają w to samo miejsce, więc jezdnia się nie rozrywa. null, gdy punkty się zlewają.
+ */
+export function warpArc(a: PlannedArc, warp: Warp): PlannedArc | null {
+  const k = a.radius ? 1 / a.radius : 0;
+  const at = (s: number): [number, number] => {
+    const h = rad(a.heading), phi = h + k * s;
+    return warp(
+      a.x + (k ? (Math.cos(h) - Math.cos(phi)) / k : Math.sin(h) * s),
+      a.y + (k ? (Math.sin(phi) - Math.sin(h)) / k : Math.cos(h) * s),
+    );
+  };
+  const p = at(0), m = at(a.length / 2), q = at(a.length);
+  const chord = Math.hypot(q[0] - p[0], q[1] - p[1]);
+  if (chord < 1e-6 || Math.hypot(m[0] - p[0], m[1] - p[1]) < 1e-6 || Math.hypot(q[0] - m[0], q[1] - m[1]) < 1e-6) return null;
+  const hdg = (from: [number, number], to: [number, number]) => deg(Math.atan2(to[0] - from[0], to[1] - from[1]));
+  // okrąg przez trzy punkty: kąt skrętu = 2 × załamanie łamanej w punkcie środkowym
+  const turn = 2 * angDelta(hdg(p, m), hdg(m, q));
+  const half = rad(turn) / 2;
+  const straight = Math.abs(half) < 1e-7;
+  const length = straight ? chord : (chord * half) / Math.sin(half);
+  const radius = straight ? 0 : length / rad(turn);
+  return {
+    x: p[0],
+    y: p[1],
+    heading: (((hdg(p, q) - turn / 2) % 360) + 360) % 360,
+    length,
+    radius: Math.abs(radius) > 1e6 ? 0 : radius,
+  };
 }
