@@ -696,6 +696,36 @@ async function applyMapSettings(): Promise<void> {
   mapGrid?.setSplineMaxWidth(s.splineMaxWidth);
 }
 
+/** Checkbox podkładu, wybór źródła i ręczny folder aerialsów. */
+const underlayControls = (() => {
+  const cb = h('input', { type: 'checkbox', checked: localStorage.getItem('underlay') !== 'off' });
+  const source = h('select', {}, h('option', { value: 'both' }, 'Aerialsy + tło'), h('option', { value: 'aerial' }, 'Tylko aerialsy'), h('option', { value: 'bg' }, 'Tylko backgroundimage'));
+  source.value = localStorage.getItem('underlaySource') ?? 'both';
+  const info = h('span', { class: 'status' });
+  const apply = (): void => {
+    localStorage.setItem('underlay', cb.checked ? 'on' : 'off');
+    localStorage.setItem('underlaySource', source.value);
+    mapGrid.showUnderlay({ aerial: cb.checked && source.value !== 'bg', bg: cb.checked && source.value !== 'aerial' });
+  };
+  const load = async (): Promise<void> => {
+    const list = await ve.listUnderlays(localStorage.getItem('underlayDir') ?? '');
+    const aerial = list.filter((u) => u.kind === 'aerial').length;
+    info.textContent = `aerialsy: ${aerial}, tło: ${list.length > aerial ? 'jest' : 'brak'}`;
+    info.title = list.map((u) => u.file).join('\n');
+    mapGrid.setUnderlays(list);
+    apply();
+  };
+  cb.addEventListener('change', apply);
+  source.addEventListener('change', apply);
+  const pick = h('button', { class: 'btn', title: 'Wskaż folder z plikami tile_X_Y…', onClick: async () => {
+    const dir = await ve.pickUnderlayDir();
+    if (!dir) return;
+    localStorage.setItem('underlayDir', dir);
+    await load();
+  } }, 'Folder aerialsów…');
+  return { el: h('span', {}, h('label', { class: 'tt-check' }, cb, 'Podkład'), source, pick, info), load };
+})();
+
 function layerBox(label: string, title: string, key: keyof typeof mapLayers): HTMLElement {
   const cb = h('input', { type: 'checkbox', checked: mapLayers[key] });
   cb.title = title;
@@ -2186,6 +2216,7 @@ function mountMapTab(): void {
       layerBox('Tekstury', 'Kolor i tekstury splinów z plików .sli (z folderu OMSI): kolor średni od ok. 1,5 px na metr, wzór od ok. 3 px na metr', 'textures'),
       layerBox('Ścieżki', 'Ścieżki ruchu ze splinów (po przeskanowaniu mapy)', 'paths'),
       layerBox('Przystanki', 'Przystanki (obiekty z [busstop]); najedź, by zobaczyć nazwę, kliknij, by edytować', 'stops'),
+      underlayControls.el,
       h('div', { class: 'spacer' }),
       mapSummary,
     ),
@@ -2206,7 +2237,7 @@ async function refreshMap(): Promise<void> {
   mapGrid.setStops(await ve.getMapStops());
   mapGrid.setObjPaths(await ve.getMapObjPaths());
   mapGrid.setPlaced(await ve.listVibeObjects());
-  mapGrid.setUnderlays(await ve.listUnderlays());
+  await underlayControls.load();
   await applyMapSettings();
   roadsView.setCatalog(catalog);
   objectsView.setCatalog(catalog);
@@ -2682,15 +2713,3 @@ $('export-btn').addEventListener('click', async () => {
     exportBox.remove();
   }
 });
-
-let underlayOn = localStorage.getItem('underlay') !== 'off';
-function applyUnderlay(): void {
-  mapGrid.showUnderlay(underlayOn);
-  $('underlay-btn').textContent = underlayOn ? '🗺 Podkłady: wł.' : '🗺 Podkłady: wył.';
-}
-$('underlay-btn').addEventListener('click', () => {
-  underlayOn = !underlayOn;
-  localStorage.setItem('underlay', underlayOn ? 'on' : 'off');
-  applyUnderlay();
-});
-applyUnderlay();

@@ -958,20 +958,20 @@ export class MapGrid {
   }
   private underlays: import('../main/core/underlay.ts').Underlay[] = [];
   private underlayImages = new Map<string, ImageBitmap | null>(); // null = w trakcie lub błąd
-  private underlayOn = true;
+  private underlayShow = { aerial: true, bg: true };
   setUnderlays(list: MapGrid['underlays']): void {
     this.underlays = list;
     this.underlayImages.clear();
     this.draw();
   }
-  showUnderlay(on: boolean): void {
-    this.underlayOn = on;
+  showUnderlay(show: { aerial: boolean; bg: boolean }): void {
+    this.underlayShow = show;
     this.draw();
   }
   private drawUnderlay(w: number, hh: number): void {
-    if (!this.underlayOn) return;
     const images = this.underlayImages;
     for (const u of this.underlays) {
+      if (!this.underlayShow[u.kind]) continue;
       const left = this.sx(u.x, w), top = this.sy(u.y + u.h, hh), uw = u.w * this.scale, uh = u.h * this.scale;
       if (left + uw < 0 || top + uh < 0 || left > w || top > hh) continue; // wczytujemy tylko widoczne
       const img = images.get(u.file);
