@@ -1,3 +1,4 @@
+import { rotatePanel } from './rotatePanel.ts';
 import { vibeObjectsPanel } from './vibeObjects.ts';
 import { arcEnd, arcPoints } from '../shared/arcs.ts';
 import { projectOnLine } from '../shared/geo.ts';
@@ -1259,13 +1260,15 @@ async function openTripRouteOnMap(tripFile: string): Promise<void> {
 
 // --- tryby zakładki „Mapa i trasy” ------------------------------------------------
 
-type MapMode = 'view' | 'routes' | 'links' | 'splines' | 'objects';
+type MapMode = 'view' | 'routes' | 'links' | 'splines' | 'objects' | 'rotate';
+let rotPanel: ReturnType<typeof rotatePanel>;
 let vibePanel: ReturnType<typeof vibeObjectsPanel>;
 let mapMode: MapMode = 'view';
 let modeButtons: Record<MapMode, HTMLButtonElement>;
 let modeBars: Record<MapMode, HTMLElement>;
 
 const MODE_INFO: Record<MapMode, { label: string; title: string }> = {
+  rotate: { label: '🔄 Obrót', title: 'Obracanie fragmentu mapy z obiektami i splinami' },
   objects: { label: '🏠 VibeObjekty', title: 'Tworzenie własnych budynków OMSI' },
   view: { label: '🗺️ Przegląd', title: 'Przeglądanie mapy: warstwy, edycja parametrów przystanków, pinezki do zadań' },
   routes: { label: '🚌 Trasy kursów', title: 'Trasa kursu z pliku .ttr z przystankami; edycja trasy i przypisywanie przystanków do odcinków' },
@@ -1288,6 +1291,11 @@ function setMapMode(m: MapMode): void {
     vibePanel.el.remove();
     mapGrid.setLinkMode(false);
   }
+  if (mapMode === 'rotate') {
+    rotPanel.reset();
+    rotPanel.el.remove();
+    mapGrid.setLinkMode(false);
+  }
   mapMode = m;
   for (const k of Object.keys(MODE_INFO) as MapMode[]) {
     modeButtons[k].classList.toggle('active', k === m);
@@ -1296,6 +1304,12 @@ function setMapMode(m: MapMode): void {
   // zaznaczanie kafli i ich szczegóły tylko w trybie „Przegląd”
   mapGrid.setTileSelection(m === 'view');
   if (m === 'routes') applyRoute();
+  if (m === 'rotate') {
+    mapGrid.setLinkMode(true);
+    rotPanel ??= rotatePanel(mapGrid);
+    mapGrid.el.style.position = 'relative';
+    mapGrid.el.append(rotPanel.el);
+  }
   if (m === 'objects') {
     mapGrid.setLinkMode(true); // klik zwraca punkt mapy
     vibePanel ??= vibeObjectsPanel(mapGrid);
@@ -2116,7 +2130,7 @@ function mountMapTab(): void {
     },
     onRouteClick: (c) => void onRouteMapClick(c),
     onRouteHover: (c) => onRouteMapHover(c),
-    onLinkClick: (c) => mapMode === 'objects' ? vibePanel.click(c.x, c.y) : void onLinkMapClick(c),
+    onLinkClick: (c) => mapMode === 'rotate' ? rotPanel.click(c.x, c.y) : mapMode === 'objects' ? vibePanel.click(c.x, c.y) : void onLinkMapClick(c),
     onLinkHover: (c) => onLinkMapHover(c),
     onSplineClick: (c) => void onSplClick(c),
     onSplineMove: (c) => onSplMove(c),
@@ -2196,6 +2210,8 @@ function mountMapTab(): void {
   modeBars.splines = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Zaznacz końce splinów: G — przesuń, Z — wysokość, N — nowy spline.'));
   modeBars.objects = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Nowy budynek: postępuj według kroków w panelu. Istniejący: kliknij go na mapie.'));
   modeBars.objects.hidden = true;
+  modeBars.rotate = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Przenosi elementy, których punkt początkowy leży w obszarze.'));
+  modeBars.rotate.hidden = true;
   modeBars.routes.hidden = true;
   modeBars.links.hidden = true;
   modeBars.splines.hidden = true;
@@ -2203,7 +2219,7 @@ function mountMapTab(): void {
     h(
       'div',
       { class: 'toolbar mode-switch' },
-      modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines, modeButtons.objects,
+      modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines, modeButtons.objects, modeButtons.rotate,
       h('div', { class: 'spacer' }),
       mapSummary,
       h('button', { class: 'btn', title: 'Pokaż całą mapę', onClick: () => mapGrid.fit() }, 'Wycentruj'),
@@ -2229,6 +2245,7 @@ function mountMapTab(): void {
     modeBars.links,
     modeBars.splines,
     modeBars.objects,
+    modeBars.rotate,
     mapGrid.el,
   );
   updateMapToolbar();

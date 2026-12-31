@@ -119,6 +119,7 @@ export interface VeApi {
   pickUnderlayDir(): Promise<string>;
   listUnderlays(dir: string): Promise<import('../main/core/underlay.ts').Underlay[]>;
   readUnderlay(file: string): Promise<Uint8Array | null>;
+  rotateArea(req: import('../main/core/rotateArea.ts').RotateReq): Promise<import('../main/core/rotateArea.ts').RotateReport>;
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
   onWindowState(cb: (maximized: boolean) => void): void;

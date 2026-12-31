@@ -1,4 +1,7 @@
+import { readTiles } from './core/tripRoute.ts';
 import { listUnderlays } from './core/underlay.ts';
+import { rotateArea, type RotateReq } from './core/rotateArea.ts';
+import { clearUndo } from './core/undo.ts';
 import { exportMap } from './core/exportMap.ts';
 import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
@@ -475,6 +478,20 @@ function registerIpc(): void {
   // tylko pliki z listy podkładów
   ipcMain.handle('under:read', (_e, file: string) => (underFiles.has(file) ? fs.promises.readFile(file) : null));
   ipcMain.handle('under:pick', async () => (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? '');
+  ipcMain.handle('map:rotate', (_e, req: RotateReq) => {
+    const d = mapDir();
+    if (!d) return { ok: false, error: 'Brak skonfigurowanej mapy.', objects: 0, splines: 0, moved: 0, warnings: [] };
+    try {
+      const r = rotateArea(d, req);
+      if (r.ok && !req.dryRun) {
+        clearUndo(); // stare migawki kafli nie pasują już do TTData
+        afterSplineWrite(d, (readTiles(d) ?? []).map((_t, i) => i));
+      }
+      return r;
+    } catch (e) {
+      return { ok: false, error: (e as Error).message, objects: 0, splines: 0, moved: 0, warnings: [] };
+    }
+  });
   ipcMain.handle('vo:list', () => {
     const d = mapDir();
     return d ? listObjects(settings.omsiDir, d) : [];

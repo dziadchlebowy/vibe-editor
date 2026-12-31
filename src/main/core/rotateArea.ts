@@ -1,0 +1,172 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { decodeCfg, encodeCfg, splitLines } from './globalCfg.ts';
+import { readTiles } from './tripRoute.ts';
+
+/** poly w jednostkach kafli (jak na mapie); angle w stopniach przeciwnie do zegara; dx, dy w metrach. */
+export interface RotateReq { poly: [number, number][]; angle: number; dx: number; dy: number; dryRun: boolean }
+export interface RotateReport { ok: boolean; error?: string; objects: number; splines: number; moved: number; warnings: string[]; backup?: string }
+
+const KEY = /^\[(object|attachobj|spline|spline_h|splineattachement|splineattachement_repeater)\]$/i;
+interface Rec { type: string; lines: string[]; tile: number; inside: boolean; index: number }
+interface Doc { full: string; dec: ReturnType<typeof decodeCfg>; lines: string[]; eol: string; changed: boolean }
+
+function read(full: string): Doc {
+  const dec = decodeCfg(fs.readFileSync(full));
+  return { full, dec, lines: splitLines(dec.text), eol: dec.text.includes('\r\n') ? '\r\n' : '\n', changed: false };
+}
+const set = (d: Doc, lines: string[], i: number, v: string) => {
+  if (lines[i] !== v) { lines[i] = v; d.changed = true; }
+};
+const num = (v: number) => String(Math.round(v * 1e6) / 1e6);
+
+export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
+  const rep: RotateReport = { ok: false, objects: 0, splines: 0, moved: 0, warnings: [] };
+  const fail = (error: string) => ({ ...rep, error });
+  if (req.poly.length < 3 || ![req.angle, req.dx, req.dy].every(Number.isFinite)) return fail('Zaznacz obszar i podaj liczby.');
+  const tiles = readTiles(mapDir) ?? [];
+  const cfg = read(path.join(mapDir, fs.readdirSync(mapDir).find((f) => f.toLowerCase() === 'global.cfg')!));
+  if (cfg.lines.some((l) => l.trim().toLowerCase() === '[worldcoordinates]')) return fail('Mapa z [worldcoordinates] ma kafle inne niż 300 m — nieobsługiwane.');
+  const poly = req.poly.map(([u, v]) => [(u + 0.5) * 300, (v + 0.5) * 300]);
+  const inside = (x: number, y: number) => poly.reduce((odd, a, i) => {
+    const b = poly[(i + 1) % poly.length];
+    return (a[1] > y) !== (b[1] > y) && x < a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0]) ? !odd : odd;
+  }, false);
+  const cx = poly.reduce((s, p) => s + p[0] / poly.length, 0), cy = poly.reduce((s, p) => s + p[1] / poly.length, 0);
+  const a = (req.angle * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+  const move = (x: number, y: number) => [cx + (x - cx) * cos - (y - cy) * sin + req.dx, cy + (x - cx) * sin + (y - cy) * cos + req.dy];
+  const turn = (h: number) => ((h - req.angle) % 360 + 360) % 360;
+  const tileAt = (x: number, y: number) => tiles.findIndex((t) => t.x === Math.floor(x / 300) && t.y === Math.floor(y / 300));
+  const moved = new Map<string, number>(); // ID → nowy kafel (do TTData i punktów startowych)
+  let outside = 0;
+
+  /** Obraca rekord w miejscu i zwraca kafel docelowy. */
+  const place = (d: Doc, r: Rec, xi: number, yi: number, hi: number): number => {
+    const t = tiles[r.tile];
+    const [x, y] = move(t.x * 300 + Number(r.lines[xi]), t.y * 300 + Number(r.lines[yi]));
+    const to = tileAt(x, y);
+    if (to < 0) { outside++; return r.tile; }
+    set(d, r.lines, xi, num(x - tiles[to].x * 300));
+    set(d, r.lines, yi, num(y - tiles[to].y * 300));
+    set(d, r.lines, hi, num(turn(Number(r.lines[hi]))));
+    return to;
+  };
+
+  const docs: (Doc | null)[] = [], heads: string[][] = [], out: Rec[][] = tiles.map(() => []);
+  const all: Rec[][] = tiles.map((t, ti) => {
+    const full = path.join(mapDir, t.file);
+    if (!fs.existsSync(full)) { docs.push(null); heads.push([]); return []; }
+    const d = read(full);
+    docs.push(d);
+    const starts = d.lines.flatMap((l, i) => (KEY.test(l.trim()) ? [i] : []));
+    heads.push(d.lines.slice(0, starts[0] ?? d.lines.length));
+    let splines = 0;
+    return starts.map((s, k) => {
+      const lines = d.lines.slice(s, starts[k + 1] ?? d.lines.length);
+      const type = lines[0].trim().slice(1, -1).toLowerCase();
+      const isSpline = type === 'spline' || type === 'spline_h';
+      return { type, lines, tile: ti, inside: false, index: isSpline ? splines++ : -1 };
+    });
+  });
+
+  const target = new Map<Rec, number>();
+  const byId = new Map<string, Rec>(), splineAt = new Map<string, Rec>();
+  for (const recs of all) for (const r of recs) {
+    const d = docs[r.tile]!, t = tiles[r.tile];
+    const isSpline = r.index >= 0;
+    if (r.type !== 'splineattachement_repeater') byId.set(r.lines[3]?.trim(), r);
+    if (isSpline) splineAt.set(`${r.tile}:${r.index}`, r);
+    if (!isSpline && r.type !== 'object') continue;
+    const [xi, yi, hi] = isSpline ? [6, 8, 9] : [4, 5, 7];
+    r.inside = inside(t.x * 300 + Number(r.lines[xi]), t.y * 300 + Number(r.lines[yi]));
+    if (!r.inside) continue;
+    target.set(r, place(d, r, xi, yi, hi));
+    if (isSpline) rep.splines++;
+    else rep.objects++;
+  }
+  // doczepione elementy idą za rodzicem
+  for (const recs of all) for (const r of recs) {
+    const parent = r.type === 'attachobj' ? byId.get(r.lines[4]?.trim()) : r.type === 'splineattachement' ? splineAt.get(`${r.tile}:${Number(r.lines[4])}`) : undefined;
+    if (parent && target.has(parent)) { target.set(r, target.get(parent)!); r.inside = true; }
+  }
+  for (const recs of all) {
+    if (recs.some((r) => r.type === 'splineattachement_repeater') && all.some((o) => o.some((r) => r.index >= 0 && r.inside))) {
+      return fail('Mapa ma [splineAttachement_repeater], którego przenoszenie nie jest obsługiwane — nic nie zmieniono.');
+    }
+  }
+  if (outside) return fail(`${outside} elementów trafiłoby poza istniejące kafle — dodaj kafle albo zmień kąt/przesunięcie.`);
+  if (!target.size) return fail('W zaznaczeniu nie ma obiektów ani splinów.');
+
+  // rozkład rekordów: kto zostaje, kto zmienia kafel
+  for (const stay of [true, false]) for (const recs of all) for (const r of recs) {
+    const to = target.get(r) ?? r.tile;
+    if ((to === r.tile) !== stay) continue;
+    out[to].push(r);
+    if (!stay) {
+      rep.moved++;
+      moved.set(r.lines[3].trim(), to);
+      docs[to]!.changed = docs[r.tile]!.changed = true;
+    }
+  }
+  // splineAttachement wskazuje spline numerem w kaflu
+  const newIndex = new Map<Rec, number>();
+  for (const recs of out) recs.filter((r) => r.index >= 0).forEach((r, i) => newIndex.set(r, i));
+  for (const recs of out) for (const r of recs) {
+    if (r.type !== 'splineattachement') continue;
+    const s = splineAt.get(`${r.tile}:${Number(r.lines[4])}`);
+    if (s) set(docs[target.get(r) ?? r.tile]!, r.lines, 4, String(newIndex.get(s)));
+  }
+  // zerwane połączenia na szwie
+  let seams = 0;
+  for (const r of splineAt.values()) for (const i of [4, 5]) {
+    const n = byId.get(r.lines[i]?.trim());
+    if (n && n.index >= 0 && r.inside && !n.inside) seams++;
+  }
+  if (seams) rep.warnings.push(`Szew: ${seams} połączeń splinów zostanie rozerwanych (popraw ręcznie).`);
+  rep.warnings.push('Teren, mapy świetlne, podkłady i Chrono nie są obracane.');
+
+  // odwołania „ID + indeks kafla”
+  const extra: Doc[] = [];
+  const retile = (d: Doc, key: string, idAt: number, tileAt_: number) => d.lines.forEach((l, i) => {
+    if (l.trim().toLowerCase() !== key) return;
+    const to = moved.get(d.lines[i + idAt]?.trim());
+    if (to !== undefined) set(d, d.lines, i + tileAt_, String(to));
+  });
+  const tt = path.join(mapDir, 'TTData');
+  for (const f of fs.existsSync(tt) ? fs.readdirSync(tt) : []) {
+    if (!/\.(cfg|ttr|ttp)$/i.test(f)) continue;
+    const d = read(path.join(tt, f));
+    retile(d, '[busstop]', 3, 2);
+    retile(d, '[track_entry]', 1, 3);
+    retile(d, '[stnlink_entry]', 1, 3);
+    retile(d, '[station]', 1, 4);
+    extra.push(d);
+  }
+  const ep = cfg.lines.findIndex((l) => l.trim().toLowerCase() === '[entrypoints]');
+  for (let k = 0, i = ep + 2; ep >= 0 && k < Number(cfg.lines[ep + 1]); k++, i += 12) {
+    const id = cfg.lines[i + 1].trim(), r = byId.get(id);
+    if (!r || !target.has(r)) continue;
+    const t = tiles[Number(cfg.lines[i + 10])];
+    const [x, y] = move(t.x * 300 + Number(cfg.lines[i + 3]), t.y * 300 + Number(cfg.lines[i + 5]));
+    const to = target.get(r)!;
+    const h = -a / 2, c = Math.cos(h), s = Math.sin(h);
+    const [qx, qy, qz, qw] = [6, 7, 8, 9].map((n) => Number(cfg.lines[i + n]));
+    [num(x - tiles[to].x * 300), cfg.lines[i + 4], num(y - tiles[to].y * 300), num(c * qx + s * qz), num(c * qy + s * qw), num(c * qz - s * qx), num(c * qw - s * qy), String(to)]
+      .forEach((v, n) => set(cfg, cfg.lines, i + 3 + n, v));
+  }
+
+  rep.ok = true;
+  if (req.dryRun) return rep;
+  docs.forEach((d, ti) => {
+    if (d?.changed) d.lines = [...heads[ti], ...out[ti].flatMap((r) => (r.lines.at(-1) === '' ? r.lines : [...r.lines, '']))];
+  });
+  const changed = [...docs, cfg, ...extra].filter((d): d is Doc => !!d?.changed);
+  rep.backup = path.join(mapDir, '_vibe_backup', `obrot-${Date.now()}`);
+  for (const d of changed) {
+    const copy = path.join(rep.backup, path.relative(mapDir, d.full));
+    fs.mkdirSync(path.dirname(copy), { recursive: true });
+    fs.copyFileSync(d.full, copy);
+  }
+  for (const d of changed) fs.writeFileSync(d.full, encodeCfg(d.lines.join(d.eol), d.dec.encoding, d.dec.bom));
+  return rep;
+}

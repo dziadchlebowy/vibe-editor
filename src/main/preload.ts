@@ -48,6 +48,7 @@ const api: VeApi = {
   listUnderlays: (dir) => ipcRenderer.invoke('under:list', dir),
   pickUnderlayDir: () => ipcRenderer.invoke('under:pick'),
   readUnderlay: (file) => ipcRenderer.invoke('under:read', file),
+  rotateArea: (req) => ipcRenderer.invoke('map:rotate', req),
   createLink: (a, b, reverse) => ipcRenderer.invoke('link:create', a, b, reverse),
   pickSplinePoints: (x, y, maxDistM) => ipcRenderer.invoke('spl:pick', x, y, maxDistM),
   getSliProfile: (sli) => ipcRenderer.invoke('tex:profile', sli),
