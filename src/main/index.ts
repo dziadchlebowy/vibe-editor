@@ -481,11 +481,11 @@ function registerIpc(): void {
   // tylko pliki z listy podkładów
   ipcMain.handle('under:read', (_e, file: string) => (underFiles.has(file) ? fs.promises.readFile(file) : null));
   ipcMain.handle('under:pick', async () => (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? '');
-  ipcMain.handle('map:rotate', (_e, req: RotateReq) => {
+  ipcMain.handle('map:rotate', async (_e, req: RotateReq) => {
     const d = mapDir();
     if (!d) return { ok: false, error: 'Brak skonfigurowanej mapy.', objects: 0, splines: 0, moved: 0, warnings: [] };
     try {
-      const r = rotateArea(d, req);
+      const r = await rotateArea(d, req, (label, percent) => win?.webContents.send('rotate:progress', label, percent));
       if (r.ok && !req.dryRun) {
         clearUndo(); // stare migawki kafli nie pasują już do TTData
         afterSplineWrite(d, (readTiles(d) ?? []).map((_t, i) => i));

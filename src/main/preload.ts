@@ -54,6 +54,7 @@ const api: VeApi = {
   listGitVersions: () => ipcRenderer.invoke('git:versions'),
   restoreGitVersion: (ref) => ipcRenderer.invoke('git:restore', ref),
   rotatePreview: (poly) => ipcRenderer.invoke('map:rotatePreview', poly),
+  onRotateProgress: (cb) => { ipcRenderer.on('rotate:progress', (_e, label, percent) => cb(label, percent)); },
   createLink: (a, b, reverse) => ipcRenderer.invoke('link:create', a, b, reverse),
   pickSplinePoints: (x, y, maxDistM) => ipcRenderer.invoke('spl:pick', x, y, maxDistM),
   getSliProfile: (sli) => ipcRenderer.invoke('tex:profile', sli),

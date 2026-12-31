@@ -1,11 +1,13 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { decodeCfg, encodeCfg, splitLines } from './globalCfg.ts';
+import { connectSeams } from './rotateConnect.ts';
 import { rotateRasters } from './rotateRasters.ts';
+import { maxId } from './pathLink.ts';
 import { readTiles } from './tripRoute.ts';
 
 /** poly w jednostkach kafli (jak na mapie); angle w stopniach przeciwnie do zegara; dx, dy w metrach. */
-export interface RotateReq { poly: [number, number][]; angle: number; dx: number; dy: number; dryRun: boolean; addTiles?: boolean }
+export interface RotateReq { poly: [number, number][]; angle: number; dx: number; dy: number; dryRun: boolean; addTiles?: boolean; connect?: boolean }
 export interface RotateReport { ok: boolean; error?: string; objects: number; splines: number; moved: number; warnings: string[]; backup?: string }
 
 const KEY = /^\[(object|attachobj|spline|spline_h|splineattachement|splineattachement_repeater)\]$/i;
@@ -21,7 +23,12 @@ const set = (d: Doc, lines: string[], i: number, v: string) => {
 };
 const num = (v: number) => String(Math.round(v * 1e6) / 1e6);
 
-export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
+export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (label: string, percent: number) => void = () => {}): Promise<RotateReport> {
+  /** Zgłasza postęp i oddaje pętlę zdarzeń, żeby okno nie zamarzało. */
+  const step = async (from: number, to: number, label: string, part: number) => {
+    onProgress(label, Math.round(from + (to - from) * part));
+    await new Promise((resolve) => setImmediate(resolve));
+  };
   const rep: RotateReport = { ok: false, objects: 0, splines: 0, moved: 0, warnings: [] };
   const fail = (error: string) => ({ ...rep, error });
   if (req.poly.length < 3 || ![req.angle, req.dx, req.dy].every(Number.isFinite)) return fail('Zaznacz obszar i podaj liczby.');
@@ -84,21 +91,23 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
   };
 
   const docs: (Doc | null)[] = [], heads: string[][] = [], out: Rec[][] = tiles.map(() => []);
-  const all: Rec[][] = tiles.map((t, ti) => {
+  const all: Rec[][] = [];
+  for (const [ti, t] of [...tiles].entries()) {
+    await step(0, 30, 'Czytanie kafli', ti / tiles.length);
     const full = path.join(mapDir, t.file);
-    if (!fs.existsSync(full)) { docs.push(null); heads.push([]); return []; }
+    if (!fs.existsSync(full)) { docs.push(null); heads.push([]); all.push([]); continue; }
     const d = read(full);
     docs.push(d);
     const starts = d.lines.flatMap((l, i) => (KEY.test(l.trim()) ? [i] : []));
     heads.push(d.lines.slice(0, starts[0] ?? d.lines.length));
     let splines = 0;
-    return starts.map((s, k) => {
+    all.push(starts.map((s, k) => {
       const lines = d.lines.slice(s, starts[k + 1] ?? d.lines.length);
       const type = lines[0].trim().slice(1, -1).toLowerCase();
       const isSpline = type === 'spline' || type === 'spline_h';
       return { type, lines, tile: ti, inside: false, index: isSpline ? splines++ : -1 };
-    });
-  });
+    }));
+  }
 
   const target = new Map<Rec, number>();
   const byId = new Map<string, Rec>(), splineAt = new Map<string, Rec>();
@@ -139,7 +148,7 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
     if (source(x, y) && tileAt(x, y) < 0) lost = true;
   }
   if (lost) rep.warnings.push('Część terenu i malowania wypada poza kafle i przepadnie.');
-  const rasters = rotateRasters(mapDir, tiles.map((t) => ({ ...t, terrain: added.find((n) => n.file === t.file)?.terrain })), source);
+  const rasters = await rotateRasters(mapDir, tiles.map((t) => ({ ...t, terrain: added.find((n) => n.file === t.file)?.terrain })), source, (label, part) => step(30, 85, label, part));
   rep.warnings.push(...rasters.warnings);
   for (const [ti, has] of rasters.water) {
     const at = heads[ti]?.findIndex((l) => l.trim().toLowerCase() === '[water]') ?? -1;
@@ -160,6 +169,13 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
       docs[to]!.changed = docs[r.tile]!.changed = true;
     }
   }
+  let connected = 0;
+  if (req.connect) {
+    await step(85, 90, 'Łączenie jezdni', 0);
+    const res = connectSeams({ tiles, docs, out, target, splines: [...splineAt.values()], byId, tileAt, cfg, nextId: maxId(mapDir, tiles.filter((t) => !added.some((n) => n.file === t.file))) + 1 });
+    connected = res.joints;
+    if (res.joints) rep.warnings.push(`Połączono automatycznie: ${res.joints} miejsc (${res.splines} nowych splinów). Sprawdź trasy rozkładów przechodzące przez szew.`);
+  }
   // splineAttachement wskazuje spline numerem w kaflu
   const newIndex = new Map<Rec, number>();
   for (const recs of out) recs.filter((r) => r.index >= 0).forEach((r, i) => newIndex.set(r, i));
@@ -174,7 +190,7 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
     const n = byId.get(r.lines[i]?.trim());
     if (n && n.index >= 0 && r.inside && !n.inside) seams++;
   }
-  if (seams) rep.warnings.push(`Szew: ${seams} połączeń splinów zostanie rozerwanych (popraw ręcznie).`);
+  if (seams > connected) rep.warnings.push(`Szew: ${seams - connected} połączeń splinów zostanie rozerwanych (popraw ręcznie).`);
   rep.warnings.push('Mapy świetlne, podkłady i Chrono nie są obracane. Stare miejsce obszaru zachowuje teren i malowanie.');
 
   // odwołania „ID + indeks kafla”
@@ -220,13 +236,19 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
   });
   const changed = [...docs, cfg, ...extra].filter((d): d is Doc => !!d?.changed);
   rep.backup = path.join(mapDir, '_vibe_backup', `obrot-${Date.now()}`);
-  for (const d of changed) {
+  for (const [i, d] of changed.entries()) {
+    await step(90, 94, 'Kopia zapasowa', i / changed.length);
     const copy = path.join(rep.backup, path.relative(mapDir, d.full));
     fs.mkdirSync(path.dirname(copy), { recursive: true });
     if (fs.existsSync(d.full)) fs.copyFileSync(d.full, copy);
   }
-  for (const d of changed) fs.writeFileSync(d.full, encodeCfg(d.lines.join(d.eol), d.dec.encoding, d.dec.bom));
+  for (const [i, d] of changed.entries()) {
+    await step(94, 97, 'Zapis kafli', i / changed.length);
+    fs.writeFileSync(d.full, encodeCfg(d.lines.join(d.eol), d.dec.encoding, d.dec.bom));
+  }
+  let written = 0;
   for (const [full, data] of rasters.files) {
+    await step(97, 100, 'Zapis terenu i malowania', written++ / rasters.files.size);
     if (fs.existsSync(full)) {
       const copy = path.join(rep.backup, path.relative(mapDir, full));
       fs.mkdirSync(path.dirname(copy), { recursive: true });

@@ -10,6 +10,15 @@ export function rotatePanel(grid: MapGrid) {
   let data: Awaited<ReturnType<typeof window.ve.rotatePreview>> = { lines: [], points: [] };
   let frame = 0;
   /** Obszar (czerwony) zostaje; obrócone drogi, obiekty i ramka rysują się na niebiesko. */
+  const bar = h('progress', { style: 'width:320px', max: '100' });
+  const barText = h('div', {});
+  // zasłona blokuje edycję i drugi klik w trakcie pracy
+  const busy = h('div', { style: 'position:fixed;inset:0;z-index:100;display:grid;place-content:center;gap:8px;background:#0008;color:#fff;text-align:center' }, barText, bar);
+  window.ve.onRotateProgress((label, percent) => {
+    bar.value = percent;
+    barText.textContent = `${label}… ${percent}%`;
+  });
+  const connect = h('input', { type: 'checkbox' });
   const show = () => {
     grid.setOutline(points, closed);
     cancelAnimationFrame(frame);
@@ -38,8 +47,15 @@ export function rotatePanel(grid: MapGrid) {
     }
     apply.dataset.sure = '';
     apply.textContent = 'Obróć';
-    say('Pracuję…');
-    const r = await window.ve.rotateArea({ poly: points, angle: Number(angle.value), dx: Number(dx.value), dy: Number(dy.value), dryRun, addTiles: addTiles.checked });
+    bar.value = 0;
+    barText.textContent = 'Przygotowuję…';
+    document.body.append(busy);
+    let r;
+    try {
+      r = await window.ve.rotateArea({ poly: points, angle: Number(angle.value), dx: Number(dx.value), dy: Number(dy.value), dryRun, addTiles: addTiles.checked, connect: connect.checked });
+    } finally {
+      busy.remove();
+    }
     if (!r.ok) return say(r.error ?? 'Błąd');
     const text = [`${dryRun ? 'Próba' : 'Gotowe'}: obiekty ${r.objects}, spliny ${r.splines}, zmiana kafla ${r.moved}.`, ...r.warnings, r.backup ? `Kopia: ${r.backup}` : ''].join('\n');
     if (!dryRun) reset();
@@ -52,7 +68,7 @@ export function rotatePanel(grid: MapGrid) {
     h('fieldset', {}, h('legend', {}, '1. Obszar — klikaj na mapie'),
       btn('Zamknij obszar', () => { if (points.length < 3) return say('Min. 3 punkty.'); closed = true; show(); void window.ve.rotatePreview(points).then((d) => { data = d; show(); }); }), btn('Od nowa', reset)),
     h('fieldset', {}, h('legend', {}, '2. Obrót wokół środka obszaru'),
-      row('Kąt (°, przeciwnie do zegara)', angle), slider, row('Przesunięcie na wschód (m)', dx), row('Przesunięcie na północ (m)', dy), h('label', { class: 'tt-check' }, addTiles, 'Dodaj brakujące kafle')),
+      row('Kąt (°, przeciwnie do zegara)', angle), slider, row('Przesunięcie na wschód (m)', dx), row('Przesunięcie na północ (m)', dy), h('label', { class: 'tt-check' }, addTiles, 'Dodaj brakujące kafle'), h('label', { class: 'tt-check' }, connect, 'Automatyczne łączenie jezdni')),
     h('fieldset', {}, h('legend', {}, '3. Wykonanie'), btn('Sprawdź (nic nie zapisuje)', () => void run(true)), apply),
     msg);
   return { el, reset, click: (x: number, y: number) => { if (!closed) { points.push([x, y]); show(); } } };

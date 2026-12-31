@@ -31,7 +31,7 @@ function orientation(tiles: RasterTile[], grids: (Buffer | null)[]): (i: number,
 }
 
 /** source(p) zwraca punkt, z którego pochodzą dane w p (metry), albo null gdy p zostaje bez zmian. */
-export function rotateRasters(mapDir: string, tiles: RasterTile[], source: (x: number, y: number) => P | null): Rasters {
+export async function rotateRasters(mapDir: string, tiles: RasterTile[], source: (x: number, y: number) => P | null, progress: (label: string, part: number) => Promise<void>): Promise<Rasters> {
   const out: Rasters = { files: new Map(), water: new Map(), warnings: [] };
   const read = (f: string) => (fs.existsSync(f) ? fs.readFileSync(f) : null);
   const tileAt = (x: number, y: number) => tiles.findIndex((t) => t.x === Math.floor(x / 300) && t.y === Math.floor(y / 300));
@@ -42,8 +42,9 @@ export function rotateRasters(mapDir: string, tiles: RasterTile[], source: (x: n
     return b && b.length >= 4 + N * N * 4 ? b : null;
   });
   const idx = orientation(tiles, grids);
-  tiles.forEach((t, n) => {
-    if (!grids[n]) return;
+  for (const [n, t] of tiles.entries()) {
+    await progress('Teren', n / tiles.length);
+    if (!grids[n]) continue;
     const next = Buffer.from(grids[n]!);
     let changed = !!t.terrain;
     for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
@@ -58,7 +59,7 @@ export function rotateRasters(mapDir: string, tiles: RasterTile[], source: (x: n
       changed = true;
     }
     if (changed) out.files.set(full(t, '.terrain'), next);
-  });
+  }
 
   // maski malowania: 8-bitowy DDS, nagłówek 128 B, pierwszy wiersz = północ
   const dir = path.join(mapDir, 'texture', 'map');
@@ -78,7 +79,8 @@ export function rotateRasters(mapDir: string, tiles: RasterTile[], source: (x: n
   }
   for (const [layer, masks] of layers) {
     const sample = [...masks.values()][0];
-    tiles.forEach((t, n) => {
+    for (const [n, t] of tiles.entries()) {
+      await progress(`Malowanie, warstwa ${layer}`, n / tiles.length);
       const base = masks.get(n) ?? sample;
       const H = base.readUInt32LE(12), W = base.readUInt32LE(16);
       const next = Buffer.from(base);
@@ -100,7 +102,7 @@ export function rotateRasters(mapDir: string, tiles: RasterTile[], source: (x: n
         if (value !== next[128 + j * W + i]) { next[128 + j * W + i] = value; changed = true; }
         if (value) painted = true;
       }
-      if (!changed || (!masks.has(n) && !painted)) return;
+      if (!changed || (!masks.has(n) && !painted)) continue;
       // mipmapy liczone od nowa z poziomu 0
       for (let from = 128, w = W, h = H; from + w * h < next.length; ) {
         const to = from + w * h, mw = Math.max(1, w >> 1), mh = Math.max(1, h >> 1);
@@ -111,7 +113,7 @@ export function rotateRasters(mapDir: string, tiles: RasterTile[], source: (x: n
         from = to; w = mw; h = mh;
       }
       out.files.set(path.join(dir, `tile_${t.x}_${t.y}.map.${layer}.dds`), next);
-    });
+    }
   }
 
   // woda: jedna płaszczyzna na kafel (rogi SW, SE, NW, NE); o kaflu decyduje jego środek
