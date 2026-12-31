@@ -31,7 +31,7 @@ import { parseChatUrl, sendPromptToClaudeApp } from './core/claudeFree.ts';
 import type { Emit } from './core/emit.ts';
 import { findMapFolders, writeMapInfo } from './core/globalCfg.ts';
 import { applyFailed, clearFailed, writeLastRun } from './core/failed.ts';
-import { GitRunner, setupRepo, syncToRemote } from './core/git.ts';
+import { GitRunner, listVersions, restoreVersion, setupRepo, syncToRemote } from './core/git.ts';
 import { assetsDir, buildMapIndex, loadMapIndex, safeJoin, toCatalog, toOverview } from './core/mapIndex.ts';
 import { parseSliProfile } from '../shared/sli.ts';
 import { decodeCfg } from './core/globalCfg.ts';
@@ -490,6 +490,27 @@ function registerIpc(): void {
       return r;
     } catch (e) {
       return { ok: false, error: (e as Error).message, objects: 0, splines: 0, moved: 0, warnings: [] };
+    }
+  });
+  const workGit = () => {
+    if (!settings.workDir || !fs.existsSync(path.join(settings.workDir, '.git'))) throw new Error('Folder roboczy nie jest jeszcze podpięty pod repo.');
+    return new GitRunner(settings.workDir, emit);
+  };
+  ipcMain.handle('git:versions', async () => {
+    try {
+      return { ok: true, versions: await listVersions(workGit()) };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  });
+  ipcMain.handle('git:restore', async (_e, ref: string) => {
+    try {
+      const r = await restoreVersion(workGit(), ref);
+      clearUndo();
+      setTimeout(() => win?.webContents.reload(), 4000); // po komunikacie w oknie
+      return { ok: true, ...r };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
     }
   });
   ipcMain.handle('vo:list', () => {

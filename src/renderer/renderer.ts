@@ -2334,6 +2334,29 @@ function scrollConsoleToEnd(): void {
 
 // --- okno konfiguracyjne ---------------------------------------------------
 
+/** Porzucanie zmian i powrót do starszych wersji folderu roboczego. */
+function gitRestoreBox(): HTMLElement {
+  const msg = h('div', { class: 'status' });
+  const select = h('select', { hidden: true });
+  const act = async (ref: string, question: string): Promise<void> => {
+    if (!confirm(`${question}\n\nNiezapisane zmiany trafią do schowka (git stash), nie zostaną skasowane.`)) return;
+    msg.textContent = 'Przywracam…';
+    const r = await ve.restoreGitVersion(ref);
+    msg.textContent = r.ok ? `Gotowe${r.stashed ? ' (zmiany są w git stash)' : ''}. Odświeżam aplikację…` : r.error ?? 'Błąd';
+  };
+  const restore = h('button', { class: 'btn', type: 'button', hidden: true, onClick: () =>
+    void act(select.value, `Przywrócić pliki do wersji: ${select.selectedOptions[0]?.textContent}?`) }, 'Przywróć tę wersję');
+  const discard = h('button', { class: 'btn', type: 'button', onClick: () => void act('HEAD', 'Porzucić zmiany i wrócić do ostatniej wersji z repo?') }, 'Porzuć zmiany');
+  const older = h('button', { class: 'btn', type: 'button', onClick: async () => {
+    const r = await ve.listGitVersions();
+    if (!r.ok) { msg.textContent = r.error ?? 'Błąd'; return; }
+    select.replaceChildren(...(r.versions ?? []).slice(1).map((v) => h('option', { value: v.hash }, `${v.date} — ${v.subject} (${v.hash.slice(0, 7)})`)));
+    select.hidden = restore.hidden = select.options.length === 0;
+    msg.textContent = select.options.length ? '' : 'Brak starszych wersji.';
+  } }, 'Starsze wersje…');
+  return h('div', { class: 'field' }, h('label', {}, 'Przywracanie'), h('div', { class: 'toolbar' }, discard, older), select, restore, msg);
+}
+
 async function openSettings(forced: boolean): Promise<void> {
   if (settingsOpen) return;
   settingsOpen = true;
@@ -2543,6 +2566,7 @@ async function openSettings(forced: boolean): Promise<void> {
       { class: 'dlg-panel' },
       h('div', { class: 'field' }, h('label', {}, 'Link do repozytorium na GitHubie'), remoteInput),
       h('label', { class: 'check' }, mainCheck, 'Pracuj na main (zamiast gałęzi „VibeEditor”)'),
+      gitRestoreBox(),
       h(
         'div',
         { class: 'hint' },

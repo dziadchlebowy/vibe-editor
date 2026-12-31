@@ -197,3 +197,30 @@ export async function syncToRemote(git: GitRunner, o: SyncOptions): Promise<{ co
   }
   return { commit: local, committed: dirty };
 }
+
+export interface GitVersion { hash: string; date: string; subject: string }
+
+export async function listVersions(git: GitRunner): Promise<GitVersion[]> {
+  const out = (await git.run(['log', '-n', '50', '--date=format:%d.%m.%Y %H:%M', '--pretty=%H%x09%ad%x09%s'])).stdout;
+  return out.split(/\r?\n/).filter(Boolean).map((l) => {
+    const [hash, date, ...subject] = l.split('\t');
+    return { hash, date, subject: subject.join('\t') };
+  });
+}
+
+/**
+ * Przywraca pliki do wskazanej wersji bez przepisywania historii. Niezapisane zmiany (także nowe pliki)
+ * trafiają najpierw do `git stash`, więc da się je odzyskać przez `git stash pop`.
+ */
+export async function restoreVersion(git: GitRunner, ref: string): Promise<{ stashed: boolean }> {
+  if (!/^(HEAD|[0-9a-f]{40})$/.test(ref)) throw new Error('Zła wersja.');
+  await git.run(['rev-parse', '--verify', `${ref}^{commit}`]);
+  const stashed = (await git.run(['status', '--porcelain'])).stdout.trim() !== '';
+  if (stashed) {
+    const user = (await git.run(['config', 'user.email'], { allowFail: true })).stdout.trim()
+      ? [] : ['-c', 'user.email=vibeeditor@localhost', '-c', 'user.name=VibeEditor'];
+    await git.run([...user, 'stash', 'push', '-u', '-m', `VibeEditor: przed przywróceniem ${new Date().toISOString()}`]);
+  }
+  if (ref !== 'HEAD') await git.run(['restore', `--source=${ref}`, '--staged', '--worktree', '--', '.']);
+  return { stashed };
+}
