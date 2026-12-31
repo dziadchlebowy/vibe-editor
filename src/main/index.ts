@@ -1,5 +1,6 @@
 import { readTiles } from './core/tripRoute.ts';
 import { listUnderlays } from './core/underlay.ts';
+import { rotatePreview } from './core/rotatePreview.ts';
 import { rotateArea, type RotateReq } from './core/rotateArea.ts';
 import { clearUndo } from './core/undo.ts';
 import { readMeta, type MapMeta } from './core/exportMeta.ts';
@@ -514,6 +515,10 @@ function registerIpc(): void {
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }
+  });
+  ipcMain.handle('map:rotatePreview', (_e, poly: [number, number][]) => {
+    const d = mapDir();
+    return d ? rotatePreview(d, poly) : { lines: [], points: [] };
   });
   ipcMain.handle('vo:list', () => {
     const d = mapDir();

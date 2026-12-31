@@ -7,10 +7,28 @@ export function rotatePanel(grid: MapGrid) {
   const addTiles = h('input', { type: 'checkbox', checked: true });
   const angle = num(), dx = num(), dy = num(), msg = h('div', { class: 'status' });
   const say = (t: string) => { msg.textContent = t; msg.style.whiteSpace = 'pre-line'; };
+  let data: Awaited<ReturnType<typeof window.ve.rotatePreview>> = { lines: [], points: [] };
+  let frame = 0;
+  /** Obszar (czerwony) zostaje; obrócone drogi, obiekty i ramka rysują się na niebiesko. */
   const show = () => {
     grid.setOutline(points, closed);
+    cancelAnimationFrame(frame);
+    frame = requestAnimationFrame(() => {
+      if (!closed) return grid.setPreview({ lines: [], points: [] });
+      const a = (Number(angle.value) * Math.PI) / 180, cos = Math.cos(a), sin = Math.sin(a);
+      const cx = points.reduce((s, p) => s + p[0] / points.length, 0), cy = points.reduce((s, p) => s + p[1] / points.length, 0);
+      const move = ([x, y]: [number, number]): [number, number] => [
+        cx + (x - cx) * cos - (y - cy) * sin + Number(dx.value) / 300,
+        cy + (x - cx) * sin + (y - cy) * cos + Number(dy.value) / 300,
+      ];
+      grid.setPreview({ lines: [[...points, points[0]], ...data.lines].map((l) => l.map(move)), points: data.points.map(move) });
+    });
   };
-  const reset = () => { points = []; closed = false; say(''); show(); };
+  const slider = h('input', { type: 'range', min: '-180', max: '180', value: '0', onInput: () => { angle.value = slider.value; show(); } });
+  angle.addEventListener('input', () => { slider.value = angle.value; show(); });
+  dx.addEventListener('input', show);
+  dy.addEventListener('input', show);
+  const reset = () => { points = []; closed = false; data = { lines: [], points: [] }; say(''); show(); };
   async function run(dryRun: boolean): Promise<void> {
     if (!closed) return say('Najpierw zamknij obszar.');
     if (!dryRun && apply.dataset.sure !== '1') {
@@ -32,9 +50,9 @@ export function rotatePanel(grid: MapGrid) {
   const row = (label: string, el: HTMLElement) => h('label', {}, label, el);
   const el = h('div', { class: 'vo-panel' },
     h('fieldset', {}, h('legend', {}, '1. Obszar — klikaj na mapie'),
-      btn('Zamknij obszar', () => { if (points.length < 3) return say('Min. 3 punkty.'); closed = true; show(); }), btn('Od nowa', reset)),
+      btn('Zamknij obszar', () => { if (points.length < 3) return say('Min. 3 punkty.'); closed = true; show(); void window.ve.rotatePreview(points).then((d) => { data = d; show(); }); }), btn('Od nowa', reset)),
     h('fieldset', {}, h('legend', {}, '2. Obrót wokół środka obszaru'),
-      row('Kąt (°, przeciwnie do zegara)', angle), row('Przesunięcie na wschód (m)', dx), row('Przesunięcie na północ (m)', dy), h('label', { class: 'tt-check' }, addTiles, 'Dodaj brakujące kafle')),
+      row('Kąt (°, przeciwnie do zegara)', angle), slider, row('Przesunięcie na wschód (m)', dx), row('Przesunięcie na północ (m)', dy), h('label', { class: 'tt-check' }, addTiles, 'Dodaj brakujące kafle')),
     h('fieldset', {}, h('legend', {}, '3. Wykonanie'), btn('Sprawdź (nic nie zapisuje)', () => void run(true)), apply),
     msg);
   return { el, reset, click: (x: number, y: number) => { if (!closed) { points.push([x, y]); show(); } } };

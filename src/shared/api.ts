@@ -124,6 +124,7 @@ export interface VeApi {
   rotateArea(req: import('../main/core/rotateArea.ts').RotateReq): Promise<import('../main/core/rotateArea.ts').RotateReport>;
   listGitVersions(): Promise<OkResult & { versions?: import('../main/core/git.ts').GitVersion[] }>;
   restoreGitVersion(ref: string): Promise<OkResult & { stashed?: boolean }>;
+  rotatePreview(poly: [number, number][]): Promise<import('../main/core/rotatePreview.ts').RotatePreview>;
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
   onWindowState(cb: (maximized: boolean) => void): void;

@@ -998,6 +998,11 @@ export class MapGrid {
       }
     }
   }
+  private preview: { lines: [number, number][][]; points: [number, number][] } = { lines: [], points: [] };
+  setPreview(preview: MapGrid['preview']): void {
+    this.preview = preview;
+    this.draw();
+  }
   setOutline(points: [number, number][], closed: boolean): void {
     this.outline = { points, closed };
     this.draw();
@@ -1562,6 +1567,13 @@ export class MapGrid {
     this.drawRoute(w, hh);
     this.drawLink(w, hh);
     this.drawSplineEdit(w, hh);
+    ctx.beginPath();
+    for (const line of this.preview.lines) line.forEach(([x, y], i) => (i ? ctx.lineTo(this.sx(x, w), this.sy(y, hh)) : ctx.moveTo(this.sx(x, w), this.sy(y, hh))));
+    ctx.strokeStyle = '#06f';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.fillStyle = '#06f';
+    for (const [x, y] of this.preview.points) ctx.fillRect(this.sx(x, w) - 1.5, this.sy(y, hh) - 1.5, 3, 3);
     for (const o of this.placed) {
       ctx.beginPath();
       o.points.forEach(([x, y], i) => (i ? ctx.lineTo(this.sx(x, w), this.sy(y, hh)) : ctx.moveTo(this.sx(x, w), this.sy(y, hh))));
