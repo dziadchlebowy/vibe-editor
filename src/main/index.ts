@@ -465,17 +465,15 @@ function registerIpc(): void {
   });
     return { ...r, ref };
   });
-  let underDir = ''; // folder aerialsów wskazany ręcznie
-  const underlays = () => {
-    const d = mapDir();
-    return d ? listUnderlays(settings.omsiDir, d, underDir) : [];
-  };
+  let underFiles = new Set<string>(); // wynik ostatniego listowania
   ipcMain.handle('under:list', (_e, dir: string) => {
-    underDir = dir;
-    return underlays();
+    const d = mapDir();
+    const list = d ? listUnderlays(settings.omsiDir, d, dir) : [];
+    underFiles = new Set(list.map((u) => u.file));
+    return list;
   });
   // tylko pliki z listy podkładów
-  ipcMain.handle('under:read', (_e, file: string) => (underlays().some((u) => u.file === file) ? fs.promises.readFile(file) : null));
+  ipcMain.handle('under:read', (_e, file: string) => (underFiles.has(file) ? fs.promises.readFile(file) : null));
   ipcMain.handle('under:pick', async () => (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? '');
   ipcMain.handle('vo:list', () => {
     const d = mapDir();

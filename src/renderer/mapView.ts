@@ -968,19 +968,32 @@ export class MapGrid {
     this.underlayShow = show;
     this.draw();
   }
+  private underlayVisible = new Set<string>();
+  /** Najstarsze bitmapy wypadają z pamięci (poza tymi z ekranu). */
+  private trimUnderlays(): void {
+    for (const [file, img] of this.underlayImages) {
+      if (this.underlayImages.size <= 160) break;
+      if (!img || this.underlayVisible.has(file)) continue;
+      img.close();
+      this.underlayImages.delete(file);
+    }
+  }
   private drawUnderlay(w: number, hh: number): void {
     const images = this.underlayImages;
+    this.underlayVisible.clear();
     for (const u of this.underlays) {
       if (!this.underlayShow[u.kind]) continue;
       const left = this.sx(u.x, w), top = this.sy(u.y + u.h, hh), uw = u.w * this.scale, uh = u.h * this.scale;
       if (left + uw < 0 || top + uh < 0 || left > w || top > hh) continue; // wczytujemy tylko widoczne
+      if (u.kind === 'aerial' && uw < 24) continue; // przy mocnym oddaleniu nie wczytujemy setek zdjęć
+      this.underlayVisible.add(u.file);
       const img = images.get(u.file);
       if (img) this.ctx.drawImage(img, left, top, uw, uh);
       else if (img === undefined) {
         images.set(u.file, null);
         void window.ve.readUnderlay(u.file)
-          .then((b) => createImageBitmap(new Blob([new Uint8Array(b!)]), { resizeWidth: u.w > 1 ? 4096 : 1024, resizeQuality: 'medium' }))
-          .then((bmp) => { if (images === this.underlayImages) { images.set(u.file, bmp); this.draw(); } })
+          .then((b) => createImageBitmap(new Blob([new Uint8Array(b!)]), { resizeWidth: u.kind === 'bg' ? 2048 : 512, resizeQuality: 'medium' }))
+          .then((bmp) => { if (images === this.underlayImages) { images.set(u.file, bmp); this.trimUnderlays(); this.draw(); } })
           .catch(() => console.warn('Nie wczytano podkładu', u.file));
       }
     }

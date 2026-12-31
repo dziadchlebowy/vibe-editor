@@ -87,6 +87,31 @@ export function saveObject(omsiDir: string, mapDir: string, sub: string, req: Vi
 export function listObjects(omsiDir: string, mapDir: string): PlacedVibe[] {
   const out: PlacedVibe[] = [];
   if (!omsiDir) return out;
+  type Def = { d: Pick<VibeObjectReq, 'points' | 'height' | 'walls' | 'roof'>; textures: Record<string, Uint8Array> } | null;
+  const cache = new Map<string, Def>();
+  const load = (dir: string, name: string): Def => {
+    const key = path.join(dir, name);
+    if (cache.has(key)) return cache.get(key)!;
+    let def: Def = null;
+    try {
+      const json = path.join(dir, `${name}.vibe.json`);
+      let d: NonNullable<Def>['d'] | null = null;
+      if (fs.existsSync(json)) d = JSON.parse(fs.readFileSync(json, 'utf-8'));
+      else if (fs.readFileSync(path.join(dir, `${name}.sco`), 'latin1').includes('[vibeobject]')) d = fromO3d(fs.readFileSync(path.join(dir, 'model', `${name}.o3d`)));
+      if (d) {
+        const textures: Record<string, Uint8Array> = {};
+        for (const f of [...d.walls, d.roof]) {
+          const file = path.join(dir, 'texture', f.tex);
+          if (f.tex && fs.existsSync(file)) textures[f.tex] = fs.readFileSync(file);
+        }
+        def = { d, textures };
+      }
+    } catch {
+      // zwykły obiekt OMSI albo uszkodzone pliki
+    }
+    cache.set(key, def);
+    return def;
+  };
   (readTiles(mapDir) ?? []).forEach((t, tile) => {
     const full = path.join(mapDir, t.file);
     if (!fs.existsSync(full)) return;
@@ -97,21 +122,11 @@ export function listObjects(omsiDir: string, mapDir: string): PlacedVibe[] {
       const name = parts.at(-2) ?? '';
       const dir = path.join(omsiDir, ...parts.slice(0, -1));
       const json = path.join(dir, `${name}.vibe.json`), o3d = path.join(dir, 'model', `${name}.o3d`);
-      let d: Pick<VibeObjectReq, 'points' | 'height' | 'walls' | 'roof'>;
-      try {
-        if (fs.existsSync(json)) d = JSON.parse(fs.readFileSync(json, 'utf-8'));
-        else if (fs.readFileSync(path.join(dir, `${name}.sco`), 'latin1').includes('[vibeobject]')) d = fromO3d(fs.readFileSync(o3d));
-        else return;
-      } catch {
-        return; // zwykły obiekt OMSI albo uszkodzone pliki
-      }
+      const def = load(dir, name);
+      if (!def) return;
+      const { d, textures } = def;
       const [x, y, z, rot] = [4, 5, 6, 7].map((k) => Number(lines[i + k]));
       const a = (rot * Math.PI) / 180;
-      const textures: Record<string, Uint8Array> = {};
-      for (const f of [...d.walls, d.roof]) {
-        const file = path.join(dir, 'texture', f.tex);
-        if (f.tex && fs.existsSync(file)) textures[f.tex] = fs.readFileSync(file);
-      }
       const points = d.points.map(([px, py]): P => [
         t.x - 0.5 + (x + px * Math.cos(a) + py * Math.sin(a)) / 300,
         t.y - 0.5 + (y - px * Math.sin(a) + py * Math.cos(a)) / 300,
