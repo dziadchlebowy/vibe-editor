@@ -116,6 +116,8 @@ export interface VeApi {
   listVibeObjects(): Promise<import('./vibeObject.ts').PlacedVibe[]>;
   exportMap(): Promise<OkResult & { path?: string }>;
   onExportProgress(cb: (done: number, total: number) => void): void;
+  listUnderlays(): Promise<import('../main/core/underlay.ts').Underlay[]>;
+  readUnderlay(file: string): Promise<Uint8Array | null>;
   windowControl(action: 'minimize' | 'maximize' | 'close'): Promise<void>;
   isWindowMaximized(): Promise<boolean>;
   onWindowState(cb: (maximized: boolean) => void): void;

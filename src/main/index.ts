@@ -1,3 +1,4 @@
+import { listUnderlays } from './core/underlay.ts';
 import { exportMap } from './core/exportMap.ts';
 import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
@@ -464,6 +465,13 @@ function registerIpc(): void {
   });
     return { ...r, ref };
   });
+  const underlays = () => {
+    const d = mapDir();
+    return d ? listUnderlays(settings.omsiDir, d) : [];
+  };
+  ipcMain.handle('under:list', underlays);
+  // tylko pliki z listy podkładów
+  ipcMain.handle('under:read', (_e, file: string) => (underlays().some((u) => u.file === file) ? fs.promises.readFile(file) : null));
   ipcMain.handle('vo:list', () => {
     const d = mapDir();
     return d ? listObjects(settings.omsiDir, d) : [];

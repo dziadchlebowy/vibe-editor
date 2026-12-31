@@ -45,6 +45,8 @@ const api: VeApi = {
   listVibeObjects: () => ipcRenderer.invoke('vo:list'),
   exportMap: () => ipcRenderer.invoke('map:export'),
   onExportProgress: (cb) => { ipcRenderer.on('export:progress', (_e, done, total) => cb(done, total)); },
+  listUnderlays: () => ipcRenderer.invoke('under:list'),
+  readUnderlay: (file) => ipcRenderer.invoke('under:read', file),
   createLink: (a, b, reverse) => ipcRenderer.invoke('link:create', a, b, reverse),
   pickSplinePoints: (x, y, maxDistM) => ipcRenderer.invoke('spl:pick', x, y, maxDistM),
   getSliProfile: (sli) => ipcRenderer.invoke('tex:profile', sli),

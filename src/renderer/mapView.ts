@@ -956,6 +956,35 @@ export class MapGrid {
     this.placed = list;
     this.draw();
   }
+  private underlays: import('../main/core/underlay.ts').Underlay[] = [];
+  private underlayImages = new Map<string, ImageBitmap | null>(); // null = w trakcie lub błąd
+  private underlayOn = true;
+  setUnderlays(list: MapGrid['underlays']): void {
+    this.underlays = list;
+    this.underlayImages.clear();
+    this.draw();
+  }
+  showUnderlay(on: boolean): void {
+    this.underlayOn = on;
+    this.draw();
+  }
+  private drawUnderlay(w: number, hh: number): void {
+    if (!this.underlayOn) return;
+    const images = this.underlayImages;
+    for (const u of this.underlays) {
+      const left = this.sx(u.x, w), top = this.sy(u.y + u.h, hh), uw = u.w * this.scale, uh = u.h * this.scale;
+      if (left + uw < 0 || top + uh < 0 || left > w || top > hh) continue; // wczytujemy tylko widoczne
+      const img = images.get(u.file);
+      if (img) this.ctx.drawImage(img, left, top, uw, uh);
+      else if (img === undefined) {
+        images.set(u.file, null);
+        void window.ve.readUnderlay(u.file)
+          .then((b) => createImageBitmap(new Blob([new Uint8Array(b!)]), { resizeWidth: u.w > 1 ? 4096 : 1024, resizeQuality: 'medium' }))
+          .then((bmp) => { if (images === this.underlayImages) { images.set(u.file, bmp); this.draw(); } })
+          .catch(() => console.warn('Nie wczytano podkładu', u.file));
+      }
+    }
+  }
   setOutline(points: [number, number][], closed: boolean): void {
     this.outline = { points, closed };
     this.draw();
@@ -1493,12 +1522,15 @@ export class MapGrid {
     ctx.textBaseline = 'middle';
 
     for (const t of this.data.tiles) {
+      ctx.fillStyle = t.exists ? fill : missingFill;
+      ctx.fillRect(this.sx(t.x - 0.5, w), this.sy(t.y + 0.5, hh), scale, scale);
+    }
+    this.drawUnderlay(w, hh);
+    for (const t of this.data.tiles) {
       const left = this.sx(t.x - 0.5, w);
       const top = this.sy(t.y + 0.5, hh);
       if (left + scale < 0 || top + scale < 0 || left > w || top > hh) continue;
       const isChosen = this.chosen.has(key(t.x, t.y));
-      ctx.fillStyle = t.exists ? fill : missingFill;
-      ctx.fillRect(left, top, scale, scale);
       if (isChosen) {
         ctx.fillStyle = accent + '59';
         ctx.fillRect(left, top, scale, scale);

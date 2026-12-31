@@ -2206,6 +2206,7 @@ async function refreshMap(): Promise<void> {
   mapGrid.setStops(await ve.getMapStops());
   mapGrid.setObjPaths(await ve.getMapObjPaths());
   mapGrid.setPlaced(await ve.listVibeObjects());
+  mapGrid.setUnderlays(await ve.listUnderlays());
   await applyMapSettings();
   roadsView.setCatalog(catalog);
   objectsView.setCatalog(catalog);
@@ -2681,3 +2682,15 @@ $('export-btn').addEventListener('click', async () => {
     exportBox.remove();
   }
 });
+
+let underlayOn = localStorage.getItem('underlay') !== 'off';
+function applyUnderlay(): void {
+  mapGrid.showUnderlay(underlayOn);
+  $('underlay-btn').textContent = underlayOn ? '🗺 Podkłady: wł.' : '🗺 Podkłady: wył.';
+}
+$('underlay-btn').addEventListener('click', () => {
+  underlayOn = !underlayOn;
+  localStorage.setItem('underlay', underlayOn ? 'on' : 'off');
+  applyUnderlay();
+});
+applyUnderlay();
