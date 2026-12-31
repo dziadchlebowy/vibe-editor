@@ -7,6 +7,7 @@ import { readMeta, type MapMeta } from './core/exportMeta.ts';
 import { exportMap } from './core/exportMap.ts';
 import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
+import { gridWarp } from './core/gridWarp.ts';
 import { loadVibeGrid, saveVibeGrid } from './core/vibeGrid.ts';
 import type { VibeGridData } from '../shared/vibeGrid.ts';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
@@ -433,6 +434,23 @@ function registerIpc(): void {
       return { ok: true };
     } catch (e) {
       return { ok: false, error: String(e) };
+    }
+  });
+  ipcMain.handle('grid:move', async (_e, dir: string, data: VibeGridData, radius: number, dryRun: boolean) => {
+    const fail = (error: string) => ({ ok: false, error, objects: 0, splines: 0, moved: 0, warnings: [] as string[] });
+    if (dir !== mapDir()) return fail('Zmieniono mapę — otwórz tryb ponownie.');
+    if (!(radius > 0)) return fail('Promień musi być dodatni.');
+    try {
+      const warp = gridWarp(loadVibeGrid(dir), data, radius);
+      const r = await rotateArea(dir, { poly: [], angle: 0, dx: 0, dy: 0, dryRun, addTiles: true }, undefined, warp);
+      if (r.ok && !dryRun) {
+        saveVibeGrid(dir, data);
+        clearUndo();
+        afterSplineWrite(dir, (readTiles(dir) ?? []).map((_t, i) => i));
+      }
+      return r;
+    } catch (e) {
+      return fail((e as Error).message);
     }
   });
   /** Po zapisie splinów do kafli: odśwież indeks splinów tych kafli i powiadom interfejs (zmiany widać bez przeskanowania mapy). */

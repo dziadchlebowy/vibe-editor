@@ -11,6 +11,8 @@ export function gridPanel(grid: MapGrid) {
   const name = h('input', { type: 'text', placeholder: 'Nazwa zaznaczonego elementu' });
   const list = h('div', { style: 'overflow:auto;flex:1' });
   const btn = (label: string, onClick: () => void) => h('button', { class: 'btn', onClick }, label);
+  const pending = new Map<string, { x: number; y: number }>(); // pozycje sprzed przeciągnięcia
+  const radius = h('input', { type: 'number', value: '60', min: '5', step: '5' });
   const selected = () => data.points.find((p) => p.id === point) ?? data.lines.find((l) => l.id === line);
 
   const show = (): void => {
@@ -24,6 +26,7 @@ export function gridPanel(grid: MapGrid) {
   const save = (): void => {
     const d = dir, copy = structuredClone(data);
     if (!d) return;
+    for (const p of copy.points) Object.assign(p, pending.get(p.id)); // nowe pozycje dopiero po „Zastosuj”
     queue = queue.then(() => window.ve.saveVibeGrid(d, copy)).then((r) => {
       msg.textContent = (r as { ok: boolean; error?: string }).ok ? 'Zapisano.' : `Błąd zapisu: ${(r as { error?: string }).error}`;
     });
@@ -58,6 +61,35 @@ export function gridPanel(grid: MapGrid) {
     changed();
   });
 
+  grid.onStreetDrag = (id, from) => {
+    if (!pending.has(id)) pending.set(id, from);
+    msg.textContent = 'Przesunięcie czeka: „Zastosuj do mapy” albo „Anuluj”.';
+    apply.disabled = cancel.disabled = false;
+    show();
+  };
+  const apply = btn('✔ Zastosuj do mapy', async () => {
+    const d = dir;
+    if (!d) return;
+    apply.disabled = cancel.disabled = true;
+    await queue;
+    const run = (dry: boolean) => window.ve.moveVibeGrid(d, structuredClone(data), Number(radius.value), dry);
+    let r = await run(true);
+    if (r.ok && confirm(`Zmienić ${r.splines} splinów i ${r.objects} obiektów? Kopia trafi do _vibe_backup.`)) {
+      r = await run(false);
+      if (r.ok) { pending.clear(); msg.textContent = r.warnings.join('\n'); show(); return; }
+    }
+    if (!r.ok) msg.textContent = r.error ?? 'Nie udało się.';
+    apply.disabled = cancel.disabled = false;
+  });
+  const cancel = btn('✖ Anuluj przesunięcie', () => {
+    for (const p of data.points) Object.assign(p, pending.get(p.id));
+    pending.clear();
+    apply.disabled = cancel.disabled = true;
+    msg.textContent = '';
+    show();
+  });
+  apply.disabled = cancel.disabled = true;
+
   const click = (x: number, y: number, maxDist: number): void => {
     if (!dir) return;
     let p = data.points.find((q) => Math.hypot(q.x - x, q.y - y) <= maxDist);
@@ -81,12 +113,13 @@ export function gridPanel(grid: MapGrid) {
     else msg.textContent = r.error ?? 'Nie udało się wczytać siatki.';
   };
   const reset = (): void => {
+    pending.clear(); apply.disabled = cancel.disabled = true;
     dir = null; point = line = null; name.value = ''; msg.textContent = '';
     data = { points: [], lines: [] };
     clear(list);
     grid.setStreetGrid(data, null, null);
   };
 
-  const el = h('div', { class: 'rt-panel lk-panel' }, name, newLine, done, back, del, list, msg);
+  const el = h('div', { class: 'rt-panel lk-panel' }, name, newLine, done, back, del, h('label', {}, 'Zasięg dopasowania (m) ', radius), apply, cancel, list, msg);
   return { el, load, reset, click };
 }

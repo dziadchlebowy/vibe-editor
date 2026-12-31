@@ -955,6 +955,36 @@ export class MapGrid {
     this.street = { data, point, line };
     this.draw();
   }
+  onStreetDrag: ((id: string, from: { x: number; y: number }) => void) | null = null;
+  private dragStreet(e: PointerEvent): boolean {
+    if (e.button !== 0 || !this.linkMode || !this.street) return false;
+    const c = this.canvas, r = c.getBoundingClientRect();
+    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const p = this.street.data.points.find((q) => Math.hypot(this.sx(q.x, c.clientWidth) - px, this.sy(q.y, c.clientHeight) - py) <= 9);
+    if (!p) return false;
+    const from = { x: p.x, y: p.y };
+    let moved = false;
+    c.setPointerCapture(e.pointerId);
+    const move = (ev: PointerEvent): void => {
+      if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < DRAG_THRESHOLD) return;
+      moved = true;
+      const w = this.worldAt(ev.clientX - r.left, ev.clientY - r.top);
+      p.x = w.x;
+      p.y = w.y;
+      this.draw();
+    };
+    const up = (): void => {
+      c.removeEventListener('pointermove', move);
+      c.removeEventListener('pointerup', up);
+      c.removeEventListener('pointercancel', up);
+      if (moved) this.onStreetDrag?.(p.id, from);
+      else this.click(px, py);
+    };
+    c.addEventListener('pointermove', move);
+    c.addEventListener('pointerup', up);
+    c.addEventListener('pointercancel', up);
+    return true;
+  }
   private drawStreetGrid(w: number, hh: number): void {
     const s = this.street;
     const ctx = this.canvas.getContext('2d');
@@ -1173,6 +1203,7 @@ export class MapGrid {
   }
 
   private onPointerDown(e: PointerEvent): void {
+    if (this.dragStreet(e)) return;
     if (e.button !== 0) return;
     const startX = e.clientX;
     const startY = e.clientY;

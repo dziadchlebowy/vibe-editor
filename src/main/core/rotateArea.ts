@@ -3,6 +3,8 @@ import path from 'node:path';
 import { decodeCfg, encodeCfg, splitLines } from './globalCfg.ts';
 import { connectSeams } from './rotateConnect.ts';
 import { rotateRasters } from './rotateRasters.ts';
+import { arcEnd, rad } from '../../shared/arcs.ts';
+import { warpArc, warpTurn, type Warp } from './gridWarp.ts';
 import { maxId } from './pathLink.ts';
 import { readTiles } from './tripRoute.ts';
 
@@ -23,7 +25,7 @@ const set = (d: Doc, lines: string[], i: number, v: string) => {
 };
 const num = (v: number) => String(Math.round(v * 1e6) / 1e6);
 
-export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (label: string, percent: number) => void = () => {}): Promise<RotateReport> {
+export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (label: string, percent: number) => void = () => {}, warp?: Warp): Promise<RotateReport> {
   /** Zgłasza postęp i oddaje pętlę zdarzeń, żeby okno nie zamarzało. */
   const step = async (from: number, to: number, label: string, part: number) => {
     onProgress(label, Math.round(from + (to - from) * part));
@@ -31,7 +33,7 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
   };
   const rep: RotateReport = { ok: false, objects: 0, splines: 0, moved: 0, warnings: [] };
   const fail = (error: string) => ({ ...rep, error });
-  if (req.poly.length < 3 || ![req.angle, req.dx, req.dy].every(Number.isFinite)) return fail('Zaznacz obszar i podaj liczby.');
+  if ((!warp && req.poly.length < 3) || ![req.angle, req.dx, req.dy].every(Number.isFinite)) return fail('Zaznacz obszar i podaj liczby.');
   const tiles = readTiles(mapDir) ?? [];
   const cfg = read(path.join(mapDir, fs.readdirSync(mapDir).find((f) => f.toLowerCase() === 'global.cfg')!));
   if (cfg.lines.some((l) => l.trim().toLowerCase() === '[worldcoordinates]')) return fail('Mapa z [worldcoordinates] ma kafle inne niż 300 m — nieobsługiwane.');
@@ -81,12 +83,18 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
   /** Obraca rekord w miejscu i zwraca kafel docelowy. */
   const place = (d: Doc, r: Rec, xi: number, yi: number, hi: number): number => {
     const t = tiles[r.tile];
-    const [x, y] = move(t.x * 300 + Number(r.lines[xi]), t.y * 300 + Number(r.lines[yi]));
+    const ox = t.x * 300 + Number(r.lines[xi]), oy = t.y * 300 + Number(r.lines[yi]);
+    const arc = warp && r.index >= 0 ? warpArc({ x: ox, y: oy, heading: Number(r.lines[hi]), length: Number(r.lines[10]), radius: Number(r.lines[11]) }, warp) : null;
+    const [x, y] = arc ? [arc.x, arc.y] : warp ? warp(ox, oy) : move(ox, oy);
     const to = tileAt(x, y);
     if (to < 0) { outside++; return r.tile; }
     set(d, r.lines, xi, num(x - tiles[to].x * 300));
     set(d, r.lines, yi, num(y - tiles[to].y * 300));
-    set(d, r.lines, hi, num(turn(Number(r.lines[hi]))));
+    set(d, r.lines, hi, num(arc ? arc.heading : warp ? (Number(r.lines[hi]) + warpTurn(warp, ox, oy) + 360) % 360 : turn(Number(r.lines[hi]))));
+    if (arc) {
+      set(d, r.lines, 10, num(arc.length));
+      set(d, r.lines, 11, num(arc.radius));
+    }
     return to;
   };
 
@@ -118,7 +126,15 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     if (isSpline) splineAt.set(`${r.tile}:${r.index}`, r);
     if (!isSpline && r.type !== 'object') continue;
     const [xi, yi, hi] = isSpline ? [6, 8, 9] : [4, 5, 7];
-    r.inside = inside(t.x * 300 + Number(r.lines[xi]), t.y * 300 + Number(r.lines[yi]));
+    const px = t.x * 300 + Number(r.lines[xi]), py = t.y * 300 + Number(r.lines[yi]);
+    if (warp) {
+      const pts: [number, number][] = [[px, py]];
+      if (isSpline) {
+        const arc = { x: px, y: py, heading: Number(r.lines[hi]), length: Number(r.lines[10]), radius: Number(r.lines[11]) };
+        for (const f of [0.5, 1]) { const q = arcEnd({ ...arc, length: arc.length * f }); pts.push([q.x, q.y]); }
+      }
+      r.inside = pts.some(([x, y]) => { const q = warp(x, y); return Math.hypot(q[0] - x, q[1] - y) > 0.01; });
+    } else r.inside = inside(px, py);
     if (!r.inside) continue;
     target.set(r, place(d, r, xi, yi, hi));
     if (isSpline) rep.splines++;
@@ -135,6 +151,8 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     }
   }
   if (outside) return fail(`${outside} elementów trafiłoby poza istniejące kafle — dodaj kafle albo zmień kąt/przesunięcie.`);
+  const rasters = { files: new Map<string, Buffer>(), warnings: [] as string[], water: new Map<number, boolean>() };
+  if (!warp) {
   // kafle pod obróconym obszarem (także takie, gdzie trafia sam teren), potem siatki
   const source = (x: number, y: number): [number, number] | null => {
     const u = x - cx - req.dx, v = y - cy - req.dy;
@@ -148,8 +166,9 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     if (source(x, y) && tileAt(x, y) < 0) lost = true;
   }
   if (lost) rep.warnings.push('Część terenu i malowania wypada poza kafle i przepadnie.');
-  const rasters = await rotateRasters(mapDir, tiles.map((t) => ({ ...t, terrain: added.find((n) => n.file === t.file)?.terrain })), source, (label, part) => step(30, 85, label, part));
-  rep.warnings.push(...rasters.warnings);
+  const res = await rotateRasters(mapDir, tiles.map((t) => ({ ...t, terrain: added.find((n) => n.file === t.file)?.terrain })), source, (label, part) => step(30, 85, label, part));
+  rep.warnings.push(...res.warnings);
+  Object.assign(rasters, res);
   for (const [ti, has] of rasters.water) {
     const at = heads[ti]?.findIndex((l) => l.trim().toLowerCase() === '[water]') ?? -1;
     if (has === at >= 0 || !docs[ti]) continue;
@@ -158,6 +177,7 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     docs[ti]!.changed = true;
   }
 
+  }
   // rozkład rekordów: kto zostaje, kto zmienia kafel
   for (const stay of [true, false]) for (const recs of all) for (const r of recs) {
     const to = target.get(r) ?? r.tile;
@@ -190,8 +210,8 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     const n = byId.get(r.lines[i]?.trim());
     if (n && n.index >= 0 && r.inside && !n.inside) seams++;
   }
-  if (seams > connected) rep.warnings.push(`Szew: ${seams - connected} połączeń splinów zostanie rozerwanych (popraw ręcznie).`);
-  rep.warnings.push('Mapy świetlne, podkłady i Chrono nie są obracane. Stare miejsce obszaru zachowuje teren i malowanie.');
+  if (!warp && seams > connected) rep.warnings.push(`Szew: ${seams - connected} połączeń splinów zostanie rozerwanych (popraw ręcznie).`);
+  rep.warnings.push(warp ? 'Teren i malowanie zostają na miejscu. Sprawdź styki splinów, skew i trasy rozkładów.' : 'Mapy świetlne, podkłady i Chrono nie są obracane. Stare miejsce obszaru zachowuje teren i malowanie.');
 
   // odwołania „ID + indeks kafla”
   const extra: Doc[] = [];
@@ -215,9 +235,10 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     const id = cfg.lines[i + 1].trim(), r = byId.get(id);
     if (!r || !target.has(r)) continue;
     const t = tiles[Number(cfg.lines[i + 10])];
-    const [x, y] = move(t.x * 300 + Number(cfg.lines[i + 3]), t.y * 300 + Number(cfg.lines[i + 5]));
+    const ox = t.x * 300 + Number(cfg.lines[i + 3]), oy = t.y * 300 + Number(cfg.lines[i + 5]);
+    const [x, y] = warp ? warp(ox, oy) : move(ox, oy);
     const to = target.get(r)!;
-    const h = -a / 2, c = Math.cos(h), s = Math.sin(h);
+    const h = warp ? rad(warpTurn(warp, ox, oy)) / 2 : -a / 2, c = Math.cos(h), s = Math.sin(h);
     const [qx, qy, qz, qw] = [6, 7, 8, 9].map((n) => Number(cfg.lines[i + n]));
     [num(x - tiles[to].x * 300), cfg.lines[i + 4], num(y - tiles[to].y * 300), num(c * qx + s * qz), num(c * qy + s * qw), num(c * qz - s * qx), num(c * qw - s * qy), String(to)]
       .forEach((v, n) => set(cfg, cfg.lines, i + 3 + n, v));
@@ -235,7 +256,7 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     if (d?.changed) d.lines = [...heads[ti], ...out[ti].flatMap((r) => (r.lines.at(-1) === '' ? r.lines : [...r.lines, '']))];
   });
   const changed = [...docs, cfg, ...extra].filter((d): d is Doc => !!d?.changed);
-  rep.backup = path.join(mapDir, '_vibe_backup', `obrot-${Date.now()}`);
+  rep.backup = path.join(mapDir, '_vibe_backup', `${warp ? 'siatka' : 'obrot'}-${Date.now()}`);
   for (const [i, d] of changed.entries()) {
     await step(90, 94, 'Kopia zapasowa', i / changed.length);
     const copy = path.join(rep.backup, path.relative(mapDir, d.full));

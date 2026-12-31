@@ -52,6 +52,7 @@ const api: VeApi = {
   readUnderlay: (file) => ipcRenderer.invoke('under:read', file),
   loadVibeGrid: () => ipcRenderer.invoke('grid:load'),
   saveVibeGrid: (dir, data) => ipcRenderer.invoke('grid:save', dir, data),
+  moveVibeGrid: (dir, data, radius, dryRun) => ipcRenderer.invoke('grid:move', dir, data, radius, dryRun),
   rotateArea: (req) => ipcRenderer.invoke('map:rotate', req),
   listGitVersions: () => ipcRenderer.invoke('git:versions'),
   restoreGitVersion: (ref) => ipcRenderer.invoke('git:restore', ref),
