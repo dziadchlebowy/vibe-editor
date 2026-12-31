@@ -2,6 +2,7 @@ import { readTiles } from './core/tripRoute.ts';
 import { listUnderlays } from './core/underlay.ts';
 import { rotateArea, type RotateReq } from './core/rotateArea.ts';
 import { clearUndo } from './core/undo.ts';
+import { readMeta, type MapMeta } from './core/exportMeta.ts';
 import { exportMap } from './core/exportMap.ts';
 import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
@@ -326,6 +327,7 @@ function registerIpc(): void {
   });
   ipcMain.handle('tasks:delete', (_e, id: string) => taskStore()?.remove(id));
   ipcMain.handle('tasks:resolve', (_e, id: string) => taskStore()?.resolve(id));
+  ipcMain.handle('tasks:restore', (_e, id: string) => taskStore()?.restore(id));
   ipcMain.handle('tasks:setChecked', (_e, id: string, checked: boolean) => taskStore()?.setChecked(id, checked));
 
   ipcMain.handle('run:start', (_e, ids: string[]): OkResult => {
@@ -517,11 +519,15 @@ function registerIpc(): void {
     const d = mapDir();
     return d ? listObjects(settings.omsiDir, d) : [];
   });
-  ipcMain.handle('map:export', async () => {
+  ipcMain.handle('map:meta', () => {
+    const d = mapDir();
+    return d ? readMeta(d) : null;
+  });
+  ipcMain.handle('map:export', async (_e, meta: MapMeta) => {
     const d = mapDir();
     if (!d || !settings.omsiDir) return { ok: false, error: 'Skonfiguruj mapę i folder OMSI.' };
     try {
-      return { ok: true, path: await exportMap(settings.omsiDir, d, (done, total) => win?.webContents.send('export:progress', done, total)) };
+      return { ok: true, path: await exportMap(settings.omsiDir, d, (done, total) => win?.webContents.send('export:progress', done, total), new Date(), meta) };
     } catch (e) {
       return { ok: false, error: (e as Error).message };
     }

@@ -46,6 +46,8 @@ export interface VeApi {
   deleteTask(id: string): Promise<void>;
   /** „☑️ Rozwiązane”: odrzucone zadanie wraca do aktywnych. */
   resolveTask(id: string): Promise<void>;
+  restoreTask(id: string): Promise<void>;
+  getExportMeta(): Promise<import('../main/core/exportMeta.ts').MapMeta | null>;
   setTaskChecked(id: string, checked: boolean): Promise<void>;
 
   startRun(taskIds: string[]): Promise<OkResult>;
@@ -114,7 +116,7 @@ export interface VeApi {
   newVibeObject(sub: string, name: string): Promise<OkResult>;
   saveVibeObject(sub: string, req: import('./vibeObject.ts').VibeObjectReq): Promise<OkResult>;
   listVibeObjects(): Promise<import('./vibeObject.ts').PlacedVibe[]>;
-  exportMap(): Promise<OkResult & { path?: string }>;
+  exportMap(meta: import('../main/core/exportMeta.ts').MapMeta): Promise<OkResult & { path?: string }>;
   onExportProgress(cb: (done: number, total: number) => void): void;
   pickUnderlayDir(): Promise<string>;
   listUnderlays(dir: string): Promise<import('../main/core/underlay.ts').Underlay[]>;

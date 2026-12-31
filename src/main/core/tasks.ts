@@ -117,6 +117,17 @@ export class TaskStore {
     return n;
   }
 
+  /** „Przywróć”: zadanie z archiwum wraca do aktywnych. */
+  restore(id: string): void {
+    const tasks = this.read();
+    const t = tasks.find((x) => x.id === id);
+    if (!t || t.status !== 'archived') return;
+    t.status = 'active';
+    t.checked = false;
+    delete t.archivedAt;
+    this.write(tasks);
+  }
+
   /** „☑️ Rozwiązane”: odrzucone zadanie wraca do puli aktywnych. */
   resolve(id: string): void {
     const tasks = this.read();

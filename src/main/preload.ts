@@ -15,6 +15,8 @@ const api: VeApi = {
   addTask: (input) => ipcRenderer.invoke('tasks:add', input),
   updateTask: (id, input) => ipcRenderer.invoke('tasks:update', id, input),
   deleteTask: (id) => ipcRenderer.invoke('tasks:delete', id),
+  restoreTask: (id) => ipcRenderer.invoke('tasks:restore', id),
+  getExportMeta: () => ipcRenderer.invoke('map:meta'),
   resolveTask: (id) => ipcRenderer.invoke('tasks:resolve', id),
   setTaskChecked: (id, checked) => ipcRenderer.invoke('tasks:setChecked', id, checked),
 
@@ -43,7 +45,7 @@ const api: VeApi = {
   newVibeObject: (sub, name) => ipcRenderer.invoke('vo:new', sub, name),
   saveVibeObject: (sub, req) => ipcRenderer.invoke('vo:save', sub, req),
   listVibeObjects: () => ipcRenderer.invoke('vo:list'),
-  exportMap: () => ipcRenderer.invoke('map:export'),
+  exportMap: (meta) => ipcRenderer.invoke('map:export', meta),
   onExportProgress: (cb) => { ipcRenderer.on('export:progress', (_e, done, total) => cb(done, total)); },
   listUnderlays: (dir) => ipcRenderer.invoke('under:list', dir),
   pickUnderlayDir: () => ipcRenderer.invoke('under:pick'),

@@ -343,7 +343,16 @@ function renderTask(t: TaskView): HTMLElement {
               '🗑',
             ),
           )
-        : null,
+        : t.status === 'archived'
+          ? h(
+              'div',
+              { class: 'task-actions' },
+              h('button', { class: 'btn small', title: 'Przywróć do aktywnych', onClick: async () => {
+                await ve.restoreTask(t.id);
+                await refreshTasks();
+              } }, '↩ Przywróć'),
+            )
+          : null,
   );
 }
 
@@ -2752,17 +2761,37 @@ ve.onExportProgress((done, total) => {
   exportText.textContent = `Eksport mapy: ${done} / ${total} plików (${Math.floor((done * 100) / total)}%)`;
 });
 $('export-btn').addEventListener('click', async () => {
+  const meta = await ve.getExportMeta();
+  if (!meta) return alert('Brak skonfigurowanej mapy.');
+  const name = h('input', { type: 'text', value: meta.name });
+  const friendly = h('input', { type: 'text', value: meta.friendlyname });
+  const desc = h('textarea', { rows: 6 });
+  desc.value = meta.description;
+  const field = (label: string, el: HTMLElement) => h('div', { class: 'field' }, h('label', {}, label), el);
+  const actions = h('div', { class: 'modal-actions' });
+  const close = openModal(h('div', {}, h('h3', {}, 'Eksport do OMSI'), field('Nazwa (także nazwa folderu)', name),
+    field('Friendlyname', friendly), field('Opis', desc), h('div', { class: 'hint' }, 'Zmiany trafiają tylko do tej kopii.'), actions), true);
+  actions.append(
+    h('button', { class: 'btn', onClick: () => close() }, 'Anuluj'),
+    h('button', { class: 'btn primary', onClick: () => {
+      close();
+      void runExport({ name: name.value, friendlyname: friendly.value, description: desc.value });
+    } }, 'Eksportuj'),
+  );
+});
+
+async function runExport(meta: Parameters<typeof ve.exportMap>[0]): Promise<void> {
   exportBar.removeAttribute('value');
   exportText.textContent = 'Przygotowuję eksport…';
   document.body.append(exportBox); // zasłona blokuje też drugi klik
   try {
-    const r = await ve.exportMap();
+    const r = await ve.exportMap(meta);
     exportBox.remove();
     alert(r.ok ? `Wyeksportowano do:\n${r.path}` : r.error);
   } finally {
     exportBox.remove();
   }
-});
+}
 
 // menu „Warstwy” zamyka się po kliknięciu poza nim
 document.addEventListener('pointerdown', (e) => {
