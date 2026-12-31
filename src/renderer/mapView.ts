@@ -950,6 +950,55 @@ export class MapGrid {
     this.refresh();
   }
 
+  private street: { data: import('../shared/vibeGrid.ts').VibeGridData; point: string | null; line: string | null } | null = null;
+  setStreetGrid(data: import('../shared/vibeGrid.ts').VibeGridData, point: string | null, line: string | null): void {
+    this.street = { data, point, line };
+    this.draw();
+  }
+  private drawStreetGrid(w: number, hh: number): void {
+    const s = this.street;
+    const ctx = this.canvas.getContext('2d');
+    if (!s || !ctx) return;
+    const byId = new Map(s.data.points.map((p) => [p.id, p]));
+    const label = (text: string, x: number, y: number): void => {
+      ctx.strokeText(text, x, y);
+      ctx.fillText(text, x, y);
+    };
+    ctx.save();
+    ctx.font = 'bold 12px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+    for (const l of s.data.lines) {
+      const pts = l.points.flatMap((id) => byId.get(id) ?? []).map((p) => [this.sx(p.x, w), this.sy(p.y, hh)]);
+      if (pts.length < 2) continue;
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+      ctx.strokeStyle = l.id === s.line ? '#ff8c00' : '#8a2be2';
+      ctx.lineWidth = l.id === s.line ? 5 : 3;
+      ctx.stroke();
+      const i = Math.floor((pts.length - 1) / 2);
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 3;
+      ctx.fillStyle = '#4b0082';
+      label(l.name, (pts[i][0] + pts[i + 1][0]) / 2, (pts[i][1] + pts[i + 1][1]) / 2 - 6);
+    }
+    for (const p of s.data.points) {
+      const x = this.sx(p.x, w), y = this.sy(p.y, hh);
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = p.id === s.point ? '#ff8c00' : '#8a2be2';
+      ctx.strokeStyle = '#fff';
+      ctx.lineWidth = 2;
+      ctx.fill();
+      ctx.stroke();
+      ctx.lineWidth = 3;
+      ctx.fillStyle = '#000';
+      label(p.name, x, y + 18);
+    }
+    ctx.restore();
+  }
+
   private outline: { points: [number, number][]; closed: boolean } = { points: [], closed: false };
   placed: import('../shared/vibeObject.ts').PlacedVibe[] = [];
   setPlaced(list: MapGrid['placed']): void {
@@ -1564,6 +1613,7 @@ export class MapGrid {
     this.drawSplines(w, hh);
     this.drawObjPaths(w, hh);
     this.drawStops(w, hh);
+    this.drawStreetGrid(w, hh);
     this.drawRoute(w, hh);
     this.drawLink(w, hh);
     this.drawSplineEdit(w, hh);

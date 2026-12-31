@@ -7,6 +7,8 @@ import { readMeta, type MapMeta } from './core/exportMeta.ts';
 import { exportMap } from './core/exportMap.ts';
 import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
+import { loadVibeGrid, saveVibeGrid } from './core/vibeGrid.ts';
+import type { VibeGridData } from '../shared/vibeGrid.ts';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
 import { exec, spawn } from 'node:child_process';
 import fs from 'node:fs';
@@ -415,6 +417,24 @@ function registerIpc(): void {
 
   const mapDir = (): string | null =>
     settings.workDir && settings.mapFolder ? path.join(settings.workDir, settings.mapFolder) : null;
+  ipcMain.handle('grid:load', () => {
+    const d = mapDir();
+    if (!d) return { ok: false, error: 'Brak folderu mapy.' };
+    try {
+      return { ok: true, dir: d, data: loadVibeGrid(d) };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  });
+  ipcMain.handle('grid:save', (_e, dir: string, data: VibeGridData): OkResult => {
+    if (dir !== mapDir()) return { ok: false, error: 'Zmieniono mapę — otwórz tryb ponownie.' };
+    try {
+      saveVibeGrid(dir, data);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: String(e) };
+    }
+  });
   /** Po zapisie splinów do kafli: odśwież indeks splinów tych kafli i powiadom interfejs (zmiany widać bez przeskanowania mapy). */
   const afterSplineWrite = (d: string, tiles: number[]): void => {
     if (!settings.workDir) return;

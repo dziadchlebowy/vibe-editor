@@ -1,0 +1,92 @@
+import { clear, h } from './dom.ts';
+import type { MapGrid } from './mapView.ts';
+import type { VibeGridData } from '../shared/vibeGrid.ts';
+
+export function gridPanel(grid: MapGrid) {
+  let data: VibeGridData = { points: [], lines: [] };
+  let dir: string | null = null; // null = nie wczytano, edycja zablokowana
+  let point: string | null = null, line: string | null = null;
+  let queue: Promise<unknown> = Promise.resolve();
+  const msg = h('div', { class: 'status' });
+  const name = h('input', { type: 'text', placeholder: 'Nazwa zaznaczonego elementu' });
+  const list = h('div', { style: 'overflow:auto;flex:1' });
+  const btn = (label: string, onClick: () => void) => h('button', { class: 'btn', onClick }, label);
+  const selected = () => data.points.find((p) => p.id === point) ?? data.lines.find((l) => l.id === line);
+
+  const show = (): void => {
+    grid.setStreetGrid(data, point, line);
+    clear(list);
+    const item = (label: string, on: boolean, pick: () => void) =>
+      h('button', { class: `btn${on ? ' active' : ''}`, style: 'display:block;width:100%;text-align:left', onClick: () => { pick(); name.value = selected()?.name ?? ''; show(); } }, label);
+    list.append(h('b', {}, 'Ulice'), ...data.lines.map((l) => item(`${l.name || '(bez nazwy)'} (${l.points.length} pkt)`, l.id === line, () => { line = l.id; point = null; })));
+    list.append(h('b', {}, 'Punkty'), ...data.points.map((p) => item(p.name || '(bez nazwy)', p.id === point, () => { point = p.id; line = null; })));
+  };
+  const save = (): void => {
+    const d = dir, copy = structuredClone(data);
+    if (!d) return;
+    queue = queue.then(() => window.ve.saveVibeGrid(d, copy)).then((r) => {
+      msg.textContent = (r as { ok: boolean; error?: string }).ok ? 'Zapisano.' : `Błąd zapisu: ${(r as { error?: string }).error}`;
+    });
+  };
+  const changed = (): void => { show(); save(); };
+
+  name.addEventListener('change', () => {
+    const s = selected();
+    if (s) { s.name = name.value.trim(); changed(); }
+  });
+
+  const newLine = btn('➕ Nowa ulica', () => {
+    if (!dir) return;
+    const l = { id: crypto.randomUUID(), name: '', points: point ? [point] : [] };
+    data.lines.push(l);
+    line = l.id; point = null; name.value = '';
+    changed();
+    name.focus();
+  });
+  const done = btn('✔ Zakończ / odznacz', () => { point = line = null; name.value = ''; show(); });
+  const back = btn('↶ Cofnij punkt ulicy', () => {
+    const l = data.lines.find((x) => x.id === line);
+    if (l?.points.pop()) changed();
+  });
+  const del = btn('🗑 Usuń zaznaczone', () => {
+    if (point) {
+      data.points = data.points.filter((p) => p.id !== point);
+      for (const l of data.lines) l.points = l.points.filter((id) => id !== point);
+    } else if (line) data.lines = data.lines.filter((l) => l.id !== line);
+    else return;
+    point = line = null; name.value = '';
+    changed();
+  });
+
+  const click = (x: number, y: number, maxDist: number): void => {
+    if (!dir) return;
+    let p = data.points.find((q) => Math.hypot(q.x - x, q.y - y) <= maxDist);
+    const created = !p;
+    if (!p) data.points.push((p = { id: crypto.randomUUID(), x, y, name: '' }));
+    const l = data.lines.find((q) => q.id === line);
+    if (l) {
+      if (l.points.at(-1) !== p.id) l.points.push(p.id);
+      changed();
+    } else {
+      point = p.id; name.value = p.name;
+      if (created) { changed(); name.focus(); } else show();
+    }
+  };
+
+  const load = async (): Promise<void> => {
+    reset();
+    await queue;
+    const r = await window.ve.loadVibeGrid();
+    if (r.ok) { dir = r.dir!; data = r.data!; msg.textContent = ''; show(); }
+    else msg.textContent = r.error ?? 'Nie udało się wczytać siatki.';
+  };
+  const reset = (): void => {
+    dir = null; point = line = null; name.value = ''; msg.textContent = '';
+    data = { points: [], lines: [] };
+    clear(list);
+    grid.setStreetGrid(data, null, null);
+  };
+
+  const el = h('div', { class: 'rt-panel lk-panel' }, name, newLine, done, back, del, list, msg);
+  return { el, load, reset, click };
+}

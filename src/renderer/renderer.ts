@@ -1,4 +1,5 @@
 import { rotatePanel } from './rotatePanel.ts';
+import { gridPanel } from './gridPanel.ts';
 import { vibeObjectsPanel } from './vibeObjects.ts';
 import { arcEnd, arcPoints } from '../shared/arcs.ts';
 import { projectOnLine } from '../shared/geo.ts';
@@ -1269,7 +1270,8 @@ async function openTripRouteOnMap(tripFile: string): Promise<void> {
 
 // --- tryby zakładki „Mapa i trasy” ------------------------------------------------
 
-type MapMode = 'view' | 'routes' | 'links' | 'splines' | 'objects' | 'rotate';
+type MapMode = 'view' | 'routes' | 'links' | 'splines' | 'objects' | 'rotate' | 'grid';
+let streetPanel: ReturnType<typeof gridPanel>;
 let rotPanel: ReturnType<typeof rotatePanel>;
 let vibePanel: ReturnType<typeof vibeObjectsPanel>;
 let mapMode: MapMode = 'view';
@@ -1277,6 +1279,7 @@ let modeButtons: Record<MapMode, HTMLButtonElement>;
 let modeBars: Record<MapMode, HTMLElement>;
 
 const MODE_INFO: Record<MapMode, { label: string; title: string }> = {
+  grid: { label: '🛣️ Siatki ulic', title: 'Nazywanie punktów (skrzyżowań) i łączenie ich w ulice' },
   rotate: { label: '🔄 Obrót', title: 'Obracanie fragmentu mapy z obiektami i splinami' },
   objects: { label: '🏠 VibeObjekty', title: 'Tworzenie własnych budynków OMSI' },
   view: { label: '🗺️ Przegląd', title: 'Przeglądanie mapy: warstwy, edycja parametrów przystanków, pinezki do zadań' },
@@ -1305,6 +1308,11 @@ function setMapMode(m: MapMode): void {
     rotPanel.el.remove();
     mapGrid.setLinkMode(false);
   }
+  if (mapMode === 'grid') {
+    streetPanel.reset();
+    streetPanel.el.remove();
+    mapGrid.setLinkMode(false);
+  }
   mapMode = m;
   for (const k of Object.keys(MODE_INFO) as MapMode[]) {
     modeButtons[k].classList.toggle('active', k === m);
@@ -1313,6 +1321,13 @@ function setMapMode(m: MapMode): void {
   // zaznaczanie kafli i ich szczegóły tylko w trybie „Przegląd”
   mapGrid.setTileSelection(m === 'view');
   if (m === 'routes') applyRoute();
+  if (m === 'grid') {
+    mapGrid.setLinkMode(true); // klik zwraca punkt mapy
+    streetPanel ??= gridPanel(mapGrid);
+    mapGrid.el.style.position = 'relative';
+    mapGrid.el.append(streetPanel.el);
+    void streetPanel.load();
+  }
   if (m === 'rotate') {
     mapGrid.setLinkMode(true);
     rotPanel ??= rotatePanel(mapGrid);
@@ -2139,7 +2154,7 @@ function mountMapTab(): void {
     },
     onRouteClick: (c) => void onRouteMapClick(c),
     onRouteHover: (c) => onRouteMapHover(c),
-    onLinkClick: (c) => mapMode === 'rotate' ? rotPanel.click(c.x, c.y) : mapMode === 'objects' ? vibePanel.click(c.x, c.y) : void onLinkMapClick(c),
+    onLinkClick: (c) => mapMode === 'grid' ? streetPanel.click(c.x, c.y, c.maxDistM / 300) : mapMode === 'rotate' ? rotPanel.click(c.x, c.y) : mapMode === 'objects' ? vibePanel.click(c.x, c.y) : void onLinkMapClick(c),
     onLinkHover: (c) => onLinkMapHover(c),
     onSplineClick: (c) => void onSplClick(c),
     onSplineMove: (c) => onSplMove(c),
@@ -2207,6 +2222,7 @@ function mountMapTab(): void {
   });
   void fillRouteSelect();
 
+  streetPanel = undefined as unknown as typeof streetPanel;
   mapMode = 'view';
   modeButtons = {} as Record<MapMode, HTMLButtonElement>;
   modeBars = {} as Record<MapMode, HTMLElement>;
@@ -2222,6 +2238,8 @@ function mountMapTab(): void {
   modeBars.rotate = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Przenosi elementy, których punkt początkowy leży w obszarze.'));
   modeBars.rotate.hidden = true;
   modeBars.routes.hidden = true;
+  modeBars.grid = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Klik — dodaj lub wybierz punkt. Po „Nowa ulica” kolejne kliknięcia prowadzą jej przebieg.'));
+  modeBars.grid.hidden = true;
   modeBars.links.hidden = true;
   modeBars.splines.hidden = true;
   root.append(

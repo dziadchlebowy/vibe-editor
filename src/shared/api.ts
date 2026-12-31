@@ -121,6 +121,8 @@ export interface VeApi {
   pickUnderlayDir(): Promise<string>;
   listUnderlays(dir: string): Promise<import('../main/core/underlay.ts').Underlay[]>;
   readUnderlay(file: string): Promise<Uint8Array | null>;
+  loadVibeGrid(): Promise<{ ok: boolean; error?: string; dir?: string; data?: import('./vibeGrid.ts').VibeGridData }>;
+  saveVibeGrid(dir: string, data: import('./vibeGrid.ts').VibeGridData): Promise<OkResult>;
   rotateArea(req: import('../main/core/rotateArea.ts').RotateReq): Promise<import('../main/core/rotateArea.ts').RotateReport>;
   listGitVersions(): Promise<OkResult & { versions?: import('../main/core/git.ts').GitVersion[] }>;
   restoreGitVersion(ref: string): Promise<OkResult & { stashed?: boolean }>;
