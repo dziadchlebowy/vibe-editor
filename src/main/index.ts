@@ -444,6 +444,9 @@ function registerIpc(): void {
       const warp = gridWarp(loadVibeGrid(dir), data, radius);
       const r = await rotateArea(dir, { poly: [], angle: 0, dx: 0, dy: 0, dryRun, addTiles: true }, undefined, warp);
       if (r.ok && !dryRun) {
+        // stara siatka trafia do tej samej kopii co kafle
+        const grid = path.join(dir, 'VibeGrid');
+        if (r.backup && fs.existsSync(grid)) fs.cpSync(grid, path.join(r.backup, 'VibeGrid'), { recursive: true });
         saveVibeGrid(dir, data);
         clearUndo();
         afterSplineWrite(dir, (readTiles(dir) ?? []).map((_t, i) => i));

@@ -26,10 +26,10 @@ const before: VibeGridData = { points: [pt('a', 0, 100), pt('b', 100, 100), pt('
 const after: VibeGridData = { points: [pt('a', 0, 100), pt('b', 100, 120), pt('c', 200, 100)], lines };
 
 test('geometria idzie za punktem, a reszta mapy stoi', () => {
-  const w = gridWarp(before, after, 30);
+  const w = gridWarp(before, after, 40);
   near(w(100, 100)[1], 120);
   near(w(50, 100)[1], 110); // wzdłuż ulicy
-  near(w(100, 110)[1], 130); // obok ulicy
+  assert.ok(w(100, 110)[1] > 126); // obok ulicy
   near(w(0, 100)[1], 100); // nieruszony koniec
   assert.deepEqual(w(100, 400), [100, 400]); // daleko
   assert.deepEqual(gridWarp(before, before, 60)(73, 91), [73, 91]);
@@ -52,7 +52,7 @@ test('siatka: sąsiednie spliny zostają połączone, daleki obiekt stoi', async
   const spline = (id: number, x: number) => ['[spline]', '0', 'Splines\\a.sli', String(id), '0', '0', String(x), '0', '100', '90', '50', '0', ''];
   fs.writeFileSync(path.join(dir, 'global.cfg'), ['[map]', '0', '0', 'tile_0_0.map', ''].join('\r\n'));
   fs.writeFileSync(path.join(dir, 'tile_0_0.map'), [...spline(1, 50), ...spline(2, 100), '[object]', '0', 'x.sco', '3', '250', '280', '0', '0', ''].join('\r\n'));
-  const r = await rotateArea(dir, { poly: [], angle: 0, dx: 0, dy: 0, dryRun: false }, undefined, gridWarp(before, after, 30));
+  const r = await rotateArea(dir, { poly: [], angle: 0, dx: 0, dy: 0, dryRun: false }, undefined, gridWarp(before, after, 40));
   assert.ok(r.ok, r.error);
   assert.equal(r.splines, 2);
   assert.equal(r.objects, 0);
@@ -63,4 +63,11 @@ test('siatka: sąsiednie spliny zostają połączone, daleki obiekt stoi', async
   near(end.y, arcs[1].y);
   near(arcs[1].y, 120);
   fs.rmSync(dir, { recursive: true });
+});
+
+test('poza zasięgiem nic się nie rusza, a za duże przesunięcie jest odrzucane', () => {
+  const w = gridWarp(before, after, 40);
+  for (const p of [[100, 161], [100, 59], [-50, 100], [250, 100]] as const) assert.deepEqual(w(...p), [...p]);
+  const far: VibeGridData = { points: [pt('a', 0, 100), pt('b', 100, 700), pt('c', 200, 100)], lines };
+  assert.throws(() => gridWarp(before, far, 60), /600 m.*900 m/);
 });

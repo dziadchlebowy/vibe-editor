@@ -74,7 +74,8 @@ export function gridPanel(grid: MapGrid) {
     await queue;
     const run = (dry: boolean) => window.ve.moveVibeGrid(d, structuredClone(data), Number(radius.value), dry);
     let r = await run(true);
-    if (r.ok && confirm(`Zmienić ${r.splines} splinów i ${r.objects} obiektów? Kopia trafi do _vibe_backup.`)) {
+    const shifts = data.points.map((p) => { const o = pending.get(p.id); return o ? Math.hypot(p.x - o.x, p.y - o.y) * 300 : 0; });
+    if (r.ok && confirm(`Przesunięte punkty: ${shifts.filter((s) => s > 0).length}, najdalej o ${Math.round(Math.max(0, ...shifts))} m. Zmienić ${r.splines} splinów i ${r.objects} obiektów? Kopia trafi do _vibe_backup.`)) {
       r = await run(false);
       if (r.ok) { pending.clear(); msg.textContent = r.warnings.join('\n'); show(); return; }
     }

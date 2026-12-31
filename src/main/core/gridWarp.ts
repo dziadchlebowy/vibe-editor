@@ -8,12 +8,12 @@ import type { VibeGridData } from '../../shared/vibeGrid.ts';
 export type Warp = (x: number, y: number) => [number, number];
 
 /** Odcinek ulicy (albo samotny punkt: a = b) z przesunięciem obu końców. */
-interface Seg { ax: number; ay: number; bx: number; by: number; adx: number; ady: number; bdx: number; bdy: number; reach: number }
+interface Seg { ax: number; ay: number; bx: number; by: number; adx: number; ady: number; bdx: number; bdy: number; moved: boolean }
 
 /**
  * Geometria przy przesuniętej ulicy idzie razem z nią (przesunięcie interpolowane wzdłuż odcinka), a nieprzesunięte
- * punkty i ulice trzymają swoje otoczenie w miejscu. Do `radius` metrów od przesuwanej ulicy efekt jest pełny, dalej
- * płynnie zanika do zera.
+ * punkty i ulice trzymają swoje otoczenie w miejscu. Efekt zanika do zera w odległości `radius` metrów od przesuwanej
+ * ulicy i nigdy nie sięga dalej. Zbyt duże przesunięcie jak na ten zasięg rzuca błąd, bo geometria zawinęłaby się.
  */
 export function gridWarp(before: VibeGridData, after: VibeGridData, radius: number): Warp {
   const old = new Map(before.points.map((p) => [p.id, p]));
@@ -29,9 +29,11 @@ export function gridWarp(before: VibeGridData, after: VibeGridData, radius: numb
     if (!a || !b) return;
     used.add(i).add(j);
     const shift = Math.max(Math.hypot(a.dx, a.dy), Math.hypot(b.dx, b.dy));
-    // strefa zaniku co najmniej 2× przesunięcie, żeby geometria nie zawijała się na siebie
-    const reach = shift > 1e-6 ? Math.max(radius, 2 * shift) : 0;
-    segs.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, adx: a.dx, ady: a.dy, bdx: b.dx, bdy: b.dy, reach });
+    // powyżej 2/3 zasięgu zanik (smoothstep) zawija geometrię na siebie
+    if (shift * 1.5 > radius) {
+      throw new Error(`Punkt przesunięto o ${Math.round(shift)} m — przy zasięgu ${radius} m mapa by się zawinęła. Ustaw zasięg co najmniej ${Math.ceil(shift * 1.5)} m albo przesuń mniej. Nic nie zmieniono.`);
+    }
+    segs.push({ ax: a.x, ay: a.y, bx: b.x, by: b.y, adx: a.dx, ady: a.dy, bdx: b.dx, bdy: b.dy, moved: shift > 1e-6 });
   };
   for (const l of after.lines) for (let i = 1; i < l.points.length; i++) add(l.points[i - 1], l.points[i]);
   for (const id of nodes.keys()) if (!used.has(id)) add(id, id);
@@ -46,8 +48,8 @@ export function gridWarp(before: VibeGridData, after: VibeGridData, radius: numb
       sum += w;
       dx += w * (s.adx + (s.bdx - s.adx) * t);
       dy += w * (s.ady + (s.bdy - s.ady) * t);
-      if (s.reach) {
-        const k = Math.max(0, Math.min(1, (d - radius) / s.reach));
+      if (s.moved) {
+        const k = Math.min(1, d / radius);
         strength = Math.max(strength, 1 - k * k * (3 - 2 * k));
       }
     }
