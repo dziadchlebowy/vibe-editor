@@ -2246,7 +2246,7 @@ function mountMapTab(): void {
     h(
       'div',
       { class: 'toolbar mode-switch' },
-      modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines, modeButtons.objects, modeButtons.rotate,
+      modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines, modeButtons.objects, modeButtons.rotate, modeButtons.grid,
       h('div', { class: 'spacer' }),
       mapSummary,
       h('button', { class: 'btn', title: 'Pokaż całą mapę', onClick: () => mapGrid.fit() }, 'Wycentruj'),
@@ -2273,6 +2273,7 @@ function mountMapTab(): void {
     modeBars.splines,
     modeBars.objects,
     modeBars.rotate,
+    modeBars.grid,
     mapGrid.el,
   );
   updateMapToolbar();
