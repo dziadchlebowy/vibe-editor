@@ -52,9 +52,12 @@ function formatDateTime(ms: number): string {
 }
 
 /** Otwiera modal; zwraca funkcję zamykającą. */
-function openModal(content: HTMLElement, closable: boolean, wide = false): () => void {
+function openModal(content: HTMLElement, closable: boolean, wide = false, onClose?: () => void): () => void {
   const backdrop = h('div', { class: 'backdrop' }, h('div', { class: `modal${wide ? ' wide' : ''}` }, content));
-  const close = (): void => backdrop.remove();
+  const close = (): void => {
+    backdrop.remove();
+    onClose?.();
+  };
   if (closable) {
     backdrop.addEventListener('mousedown', (e) => {
       if (e.target === backdrop) close();
@@ -2672,11 +2675,8 @@ async function openSettings(forced: boolean): Promise<void> {
   const actions = h('div', { class: 'modal-actions' }, ...(forced ? [] : [cancelBtn]), okBtn);
   body.append(actions);
 
-  const close = openModal(body, !forced);
-  const finish = (): void => {
-    settingsOpen = false;
-    close();
-  };
+  // flaga schodzi przy każdym zamknięciu: także krzyżykiem i kliknięciem w tło
+  const finish = openModal(body, !forced, false, () => (settingsOpen = false));
   cancelBtn.addEventListener('click', finish);
 
   okBtn.addEventListener('click', async () => {
