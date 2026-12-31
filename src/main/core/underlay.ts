@@ -16,7 +16,7 @@ export function listUnderlays(omsiDir: string, mapDir: string, extraDir = ''): U
     const i = l.findIndex((s) => s.trim().toLowerCase() === '[backgroundimage]');
     const name = (l[i + 2] ?? '').trim();
     const [w, h, x, y] = [3, 4, 5, 6].map((k) => Number(l[i + k]) / 300);
-    if (i >= 0 && name) {
+    if (i >= 0 && name && l[i + 1].trim() !== '0') {
       const file = path.resolve(mapDir, name);
       if (fs.existsSync(file) && w > 0 && h > 0) out.push({ file, x: x - 0.5, y: y - 0.5, w, h, kind: 'bg' });
     }

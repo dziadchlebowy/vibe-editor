@@ -1,4 +1,5 @@
 import { rotatePanel } from './rotatePanel.ts';
+import { backgroundSettings } from './backgroundSettings.ts';
 import { gridPanel } from './gridPanel.ts';
 import { vibeObjectsPanel } from './vibeObjects.ts';
 import { arcEnd, arcPoints } from '../shared/arcs.ts';
@@ -2520,7 +2521,8 @@ async function openSettings(forced: boolean): Promise<void> {
 
   // Ustawienia podzielone na karty; karta ze zmianami ma kropkę, a przy zatwierdzaniu
   // główny proces łączy się z repo tylko wtedy, gdy zmieniło się coś, czego to dotyczy.
-  type SettingsTab = 'general' | 'repo' | 'display' | 'claude';
+  type SettingsTab = 'general' | 'repo' | 'display' | 'bg' | 'claude';
+  const background = backgroundSettings(() => updateDirty());
   const sections: { id: SettingsTab; label: string; changed: () => boolean }[] = [
     {
       id: 'general',
@@ -2538,6 +2540,7 @@ async function openSettings(forced: boolean): Promise<void> {
       label: 'Repozytorium',
       changed: () => remoteInput.value.trim() !== cur.remoteUrl || mainCheck.checked !== cur.workOnMain,
     },
+    { id: 'bg', label: 'Tło mapy', changed: () => background.changed() },
     { id: 'display', label: 'Wyświetlanie', changed: () => parseSplineWidth() !== cur.splineMaxWidth },
     {
       id: 'claude',
@@ -2613,6 +2616,7 @@ async function openSettings(forced: boolean): Promise<void> {
         h('div', { class: 'hint' }, 'Szersze spliny (np. podłoże, tereny) nie będą rysowane na mapie. Puste lub 0 = bez limitu.'),
       ),
     ),
+    bg: background.el,
     claude: h(
       'div',
       { class: 'dlg-panel' },
@@ -2657,7 +2661,7 @@ async function openSettings(forced: boolean): Promise<void> {
     { class: 'dialog' },
     h('h2', {}, forced ? 'Konfiguracja VibeEditor' : 'Ustawienia'),
     tabsBar,
-    h('div', { class: 'dlg-panels' }, panels.general, panels.repo, panels.display, panels.claude),
+    h('div', { class: 'dlg-panels' }, panels.general, panels.repo, panels.display, panels.bg, panels.claude),
     dirtyNote,
     error,
   );
@@ -2706,7 +2710,17 @@ async function openSettings(forced: boolean): Promise<void> {
       error.textContent = res.error ?? 'Nie udało się zapisać ustawień.';
       return;
     }
+    if (background.changed()) {
+      const saved = await background.save();
+      if (!saved.ok) {
+        error.textContent = saved.error ?? 'Nie udało się zapisać tła.';
+        okBtn.disabled = cancelBtn.disabled = false;
+        okBtn.textContent = 'Zatwierdź';
+        return;
+      }
+    }
     finish();
+    void underlayControls.load();
     await refreshTasks();
     await applyMapSettings();
   });

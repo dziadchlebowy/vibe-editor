@@ -8,6 +8,8 @@ import { exportMap } from './core/exportMap.ts';
 import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
 import { gridWarp } from './core/gridWarp.ts';
+import { readBackground, writeBackground } from './core/background.ts';
+import type { Background, BackgroundInfo } from '../shared/background.ts';
 import { loadVibeGrid, saveVibeGrid } from './core/vibeGrid.ts';
 import type { VibeGridData } from '../shared/vibeGrid.ts';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
@@ -522,6 +524,39 @@ function registerIpc(): void {
   // tylko pliki z listy podkładów
   ipcMain.handle('under:read', (_e, file: string) => (underFiles.has(file) ? fs.promises.readFile(file) : null));
   ipcMain.handle('under:pick', async () => (await dialog.showOpenDialog({ properties: ['openDirectory'] })).filePaths[0] ?? '');
+  const bgInfo = (dir: string, bg: Background): BackgroundInfo => {
+    const full = bg.file ? path.resolve(dir, bg.file) : '';
+    const found = !!full && fs.existsSync(full);
+    if (found) underFiles.add(full);
+    return { dir, bg, path: found ? full : '', tiles: (readTiles(dir) ?? []).map((t) => [t.x, t.y]) };
+  };
+  ipcMain.handle('bg:get', () => {
+    const d = mapDir();
+    return d ? bgInfo(d, readBackground(d)) : null;
+  });
+  ipcMain.handle('bg:pick', async (_e, bg: Background) => {
+    const d = mapDir();
+    const src = (await dialog.showOpenDialog({ properties: ['openFile'], filters: [{ name: 'Obrazy', extensions: ['bmp', 'png', 'jpg', 'jpeg'] }] })).filePaths[0];
+    if (!d || !src) return null;
+    let file = path.relative(d, src);
+    if (file.startsWith('..') || path.isAbsolute(file)) {
+      // spoza folderu mapy: kopia do mapy, bez nadpisywania innych plików
+      const { name, ext } = path.parse(src);
+      file = name + ext;
+      for (let i = 2; fs.existsSync(path.join(d, file)) && !fs.readFileSync(path.join(d, file)).equals(fs.readFileSync(src)); i++) file = `${name}_${i}${ext}`;
+      fs.copyFileSync(src, path.join(d, file));
+    }
+    return bgInfo(d, { ...bg, file, enabled: true });
+  });
+  ipcMain.handle('bg:save', (_e, dir: string, bg: Background): OkResult => {
+    if (dir !== mapDir()) return { ok: false, error: 'Zmieniono mapę — ustaw tło ponownie.' };
+    try {
+      writeBackground(dir, bg);
+      return { ok: true };
+    } catch (e) {
+      return { ok: false, error: (e as Error).message };
+    }
+  });
   ipcMain.handle('map:rotate', async (_e, req: RotateReq) => {
     const d = mapDir();
     if (!d) return { ok: false, error: 'Brak skonfigurowanej mapy.', objects: 0, splines: 0, moved: 0, warnings: [] };
