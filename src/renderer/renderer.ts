@@ -2194,32 +2194,41 @@ function mountMapTab(): void {
   modeBars.routes = h('div', { class: 'route-bar mode-bar' }, h('div', { class: 'toolbar' }, h('span', {}, 'Trasa kursu:'), routeSelect, editBtn), routeInfo);
   modeBars.links = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Kliknij węzły (końce ścieżek) do połączenia — szczegóły w panelu po prawej.'));
   modeBars.splines = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Zaznacz końce splinów: G — przesuń, Z — wysokość, N — nowy spline.'));
-  modeBars.objects = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Nowy → klikaj narożniki → Zamknij obrys → tekstury → Zapisz.'));
+  modeBars.objects = h('div', { class: 'toolbar mode-bar' }, h('span', { class: 'status' }, 'Nowy budynek: postępuj według kroków w panelu. Istniejący: kliknij go na mapie.'));
   modeBars.objects.hidden = true;
   modeBars.routes.hidden = true;
   modeBars.links.hidden = true;
   modeBars.splines.hidden = true;
   root.append(
-    h('div', { class: 'toolbar mode-switch' }, modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines, modeButtons.objects),
-    modeBars.view,
-    modeBars.routes,
-    modeBars.links,
-    modeBars.splines,
-    modeBars.objects,
     h(
       'div',
-      { class: 'toolbar' },
-      h('button', { class: 'btn', onClick: () => mapGrid.fit() }, 'Wycentruj'),
+      { class: 'toolbar mode-switch' },
+      modeButtons.view, modeButtons.routes, modeButtons.links, modeButtons.splines, modeButtons.objects,
+      h('div', { class: 'spacer' }),
+      mapSummary,
+      h('button', { class: 'btn', title: 'Pokaż całą mapę', onClick: () => mapGrid.fit() }, 'Wycentruj'),
       rescanBtn,
+      h(
+        'details',
+        { class: 'layers' },
+        h('summary', { class: 'btn' }, 'Warstwy ▾'),
+        h(
+          'div',
+          { class: 'layers-menu' },
       layerBox('Spliny', 'Rysuj spliny (jezdnie)', 'splines'),
       layerBox('Tylko edytor', 'Spliny oznaczone w pliku .sli znacznikiem [onlyeditor] (pomocnicze, widoczne tylko w edytorze); wyłączenie ukrywa je na mapie', 'onlyEditor'),
       layerBox('Tekstury', 'Kolor i tekstury splinów z plików .sli (z folderu OMSI): kolor średni od ok. 1,5 px na metr, wzór od ok. 3 px na metr', 'textures'),
       layerBox('Ścieżki', 'Ścieżki ruchu ze splinów (po przeskanowaniu mapy)', 'paths'),
       layerBox('Przystanki', 'Przystanki (obiekty z [busstop]); najedź, by zobaczyć nazwę, kliknij, by edytować', 'stops'),
-      underlayControls.el,
-      h('div', { class: 'spacer' }),
-      mapSummary,
+          underlayControls.el,
+        ),
+      ),
     ),
+    modeBars.view,
+    modeBars.routes,
+    modeBars.links,
+    modeBars.splines,
+    modeBars.objects,
     mapGrid.el,
   );
   updateMapToolbar();
@@ -2712,4 +2721,9 @@ $('export-btn').addEventListener('click', async () => {
   } finally {
     exportBox.remove();
   }
+});
+
+// menu „Warstwy” zamyka się po kliknięciu poza nim
+document.addEventListener('pointerdown', (e) => {
+  for (const d of document.querySelectorAll<HTMLDetailsElement>('details.layers[open]')) if (!d.contains(e.target as Node)) d.open = false;
 });

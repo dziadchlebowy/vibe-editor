@@ -54,6 +54,8 @@ export function vibeObjectsPanel(grid: MapGrid) {
   }
   function draw(): void {
     texName.textContent = `Tekstura płaszczyzny: ${cur().tex || 'brak'}${cur().tex && !images[cur().tex] ? ' (nie znaleziono w folderze texture)' : ''}`;
+    editStep.hidden = !closed;
+    outlineStep.hidden = closed;
     const c = canvas.getContext('2d')!;
     c.resetTransform();
     c.clearRect(0, 0, 300, 220);
@@ -161,12 +163,24 @@ export function vibeObjectsPanel(grid: MapGrid) {
   const btn = (label: string, onClick: () => void) => h('button', { class: 'btn', onClick }, label);
   height.addEventListener('input', draw);
   sub.addEventListener('change', () => localStorage.setItem('voPath', sub.value));
-  const el = h('div', { style: 'position:absolute;right:8px;top:8px;bottom:8px;width:320px;overflow:auto;padding:8px;background:#ece9d8;color:#000;border:1px solid #316ac5' },
-    row('Ścieżka w Sceneryobjects', sub), row('Nazwa', name), btn('Nowy', () => void run(true)),
-    btn('Zamknij obrys', close), btn('Przesuń całość', () => { if (closed) { picked = -2; say('Kliknij nowy środek budynku.'); } }), btn('Cofnij punkt', () => { if (edit) return; const p = points.slice(0, -1); reset(); points = p; grid.setOutline(p, false); }),
-    row('Wysokość (m)', height), row('Poziom podstawy Z (m)', z), canvas, row('Obrót podglądu', turn),
-    row('Płaszczyzna', which), row('Tekstura', file), texName,
-    ...['Szerokość powtórzenia (m)', 'Wysokość powtórzenia (m)', 'Przesunięcie U', 'Przesunięcie V', 'Obrót UV (°)'].map((l, i) => row(l, fields[i])),
-    btn('Zapisz i umieść', () => void run(false)), msg);
+  const group = (title: string, ...children: HTMLElement[]) => h('fieldset', {}, h('legend', {}, title), ...children);
+  const grid2 = (...children: HTMLElement[]) => h('div', { class: 'vo-grid' }, ...children);
+  const save = btn('Zapisz i umieść', () => void run(false));
+  save.classList.add('primary');
+  const outlineStep = group('2. Obrys — klikaj narożniki na mapie',
+    btn('Cofnij punkt', () => { if (edit) return; const p = points.slice(0, -1); reset(); points = p; grid.setOutline(p, false); }),
+    btn('Gotowe, zamknij obrys', close));
+  const editStep = group('3. Wygląd',
+    grid2(row('Wysokość (m)', height), row('Poziom Z (m)', z)),
+    canvas, row('Obrót podglądu', turn),
+    row('Ściana lub dach', which), row('Tekstura', file), texName,
+    grid2(...['Szerokość wzoru (m)', 'Wysokość wzoru (m)', 'Przesunięcie U', 'Przesunięcie V', 'Obrót (°)'].map((l, i) => row(l, fields[i]))),
+    btn('Przesuń budynek', () => { picked = -2; say('Kliknij nowy środek budynku.'); }),
+    save);
+  const el = h('div', { class: 'vo-panel' },
+    group('1. Budynek', row('Nazwa', name), btn('Nowy', () => void run(true)),
+      h('details', {}, h('summary', {}, 'Zaawansowane'), row('Ścieżka w Sceneryobjects', sub))),
+    outlineStep, editStep, msg);
+  editStep.hidden = true;
   return { el, reset, click };
 }

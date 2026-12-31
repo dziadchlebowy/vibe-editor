@@ -640,3 +640,19 @@ select.tt-only { max-width: 170px; }
 .dlg-panel { display: flex; flex-direction: column; gap: 10px; }
 .dlg-panel[hidden] { display: none; }
 .dlg-dirty { margin-top: 2px; }
+
+/* interfejs nie zaznacza się jak strona WWW; pola i logi nadal tak */
+body { user-select: none; }
+input, textarea, .console-out { user-select: text; }
+
+.mode-switch .btn { min-width: 0; }
+.layers { position: relative; }
+.layers > summary { list-style: none; }
+.layers-menu { position: absolute; right: 0; top: 100%; z-index: 20; display: flex; flex-direction: column; align-items: flex-start; gap: 6px; padding: 8px 10px; white-space: nowrap; background: var(--panel); border: 1px solid #003c74; box-shadow: 2px 2px 6px #0004; }
+
+.vo-panel { position: absolute; right: 8px; top: 8px; bottom: 8px; width: 320px; overflow: auto; padding: 8px; background: var(--bg); border: 1px solid #316ac5; }
+.vo-panel fieldset { display: flex; flex-direction: column; gap: 4px; min-width: 0; margin: 0 0 8px; }
+.vo-panel fieldset[hidden] { display: none; }
+.vo-panel canvas { align-self: center; }
+.vo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.vo-grid label { display: flex; flex-direction: column; justify-content: space-between; }
