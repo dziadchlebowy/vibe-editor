@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { decodeCfg, encodeCfg, splitLines } from './globalCfg.ts';
+import { rotateRasters } from './rotateRasters.ts';
 import { readTiles } from './tripRoute.ts';
 
 /** poly w jednostkach kafli (jak na mapie); angle w stopniach przeciwnie do zegara; dx, dy w metrach. */
@@ -125,7 +126,28 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
     }
   }
   if (outside) return fail(`${outside} elementów trafiłoby poza istniejące kafle — dodaj kafle albo zmień kąt/przesunięcie.`);
-  if (!target.size) return fail('W zaznaczeniu nie ma obiektów ani splinów.');
+  // kafle pod obróconym obszarem (także takie, gdzie trafia sam teren), potem siatki
+  const source = (x: number, y: number): [number, number] | null => {
+    const u = x - cx - req.dx, v = y - cy - req.dy;
+    const qx = cx + u * cos + v * sin, qy = cy - u * sin + v * cos;
+    return inside(qx, qy) ? [qx, qy] : null;
+  };
+  const image = poly.map(([x, y]) => move(x, y));
+  const xs = image.map((p) => p[0]), ys = image.map((p) => p[1]);
+  let lost = false;
+  for (let x = Math.min(...xs) + 1; x < Math.max(...xs); x += 25) for (let y = Math.min(...ys) + 1; y < Math.max(...ys); y += 25) {
+    if (source(x, y) && tileAt(x, y) < 0) lost = true;
+  }
+  if (lost) rep.warnings.push('Część terenu i malowania wypada poza kafle i przepadnie.');
+  const rasters = rotateRasters(mapDir, tiles.map((t) => ({ ...t, terrain: added.find((n) => n.file === t.file)?.terrain })), source);
+  rep.warnings.push(...rasters.warnings);
+  for (const [ti, has] of rasters.water) {
+    const at = heads[ti]?.findIndex((l) => l.trim().toLowerCase() === '[water]') ?? -1;
+    if (has === at >= 0 || !docs[ti]) continue;
+    if (has) heads[ti] = [...heads[ti], '[water]', ''];
+    else heads[ti].splice(at, 2);
+    docs[ti]!.changed = true;
+  }
 
   // rozkład rekordów: kto zostaje, kto zmienia kafel
   for (const stay of [true, false]) for (const recs of all) for (const r of recs) {
@@ -153,7 +175,7 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
     if (n && n.index >= 0 && r.inside && !n.inside) seams++;
   }
   if (seams) rep.warnings.push(`Szew: ${seams} połączeń splinów zostanie rozerwanych (popraw ręcznie).`);
-  rep.warnings.push('Teren, mapy świetlne, podkłady i Chrono nie są obracane.');
+  rep.warnings.push('Mapy świetlne, podkłady i Chrono nie są obracane. Stare miejsce obszaru zachowuje teren i malowanie.');
 
   // odwołania „ID + indeks kafla”
   const extra: Doc[] = [];
@@ -204,6 +226,19 @@ export function rotateArea(mapDir: string, req: RotateReq): RotateReport {
     if (fs.existsSync(d.full)) fs.copyFileSync(d.full, copy);
   }
   for (const d of changed) fs.writeFileSync(d.full, encodeCfg(d.lines.join(d.eol), d.dec.encoding, d.dec.bom));
-  for (const t of added) if (t.terrain) fs.writeFileSync(`${path.join(mapDir, t.file)}.terrain`, t.terrain);
+  for (const [full, data] of rasters.files) {
+    if (fs.existsSync(full)) {
+      const copy = path.join(rep.backup, path.relative(mapDir, full));
+      fs.mkdirSync(path.dirname(copy), { recursive: true });
+      fs.copyFileSync(full, copy);
+    }
+    fs.mkdirSync(path.dirname(full), { recursive: true });
+    fs.writeFileSync(full, data);
+  }
+  // nowe kafle poza obróconym obszarem też muszą mieć teren
+  for (const t of added) {
+    const file = `${path.join(mapDir, t.file)}.terrain`;
+    if (t.terrain && !rasters.files.has(file)) fs.writeFileSync(file, t.terrain);
+  }
   return rep;
 }
