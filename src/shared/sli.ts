@@ -144,3 +144,23 @@ export function triangleTransform(t: [Pt, Pt, Pt], q: [Pt, Pt, Pt]): { a: number
   const [a, c, e] = solve(0), [b, d, f] = solve(1);
   return { a, b, c, d, e, f };
 }
+
+/**
+ * Prostokąt splinu w metrach względem jego kafla [minX, minY, maxX, maxY]; może wystawać poza 0–300.
+ * s = [_, x, y, kierunek°, długość, promień, …]; margin to zapas na szerokość profilu.
+ */
+export function splineBounds(s: number[], margin = 50): [number, number, number, number] {
+  const [, x, y, hdg, len, radius] = s;
+  const phi0 = (hdg * Math.PI) / 180, k = radius ? 1 / radius : 0;
+  const n = Math.min(16, Math.max(1, Math.ceil(Math.abs(len * k) / (Math.PI / 8))));
+  let x0 = x, y0 = y, x1 = x, y1 = y;
+  for (let i = 1; i <= n; i++) {
+    const d = (len * i) / n, phi = phi0 + k * d;
+    const px = x + (k ? (Math.cos(phi0) - Math.cos(phi)) / k : Math.sin(phi0) * d);
+    const py = y + (k ? (Math.sin(phi) - Math.sin(phi0)) / k : Math.cos(phi0) * d);
+    x0 = Math.min(x0, px); y0 = Math.min(y0, py); x1 = Math.max(x1, px); y1 = Math.max(y1, py);
+  }
+  // strzałka łuku między próbkami
+  const pad = margin + (k ? Math.abs(radius) * (1 - Math.cos(Math.min(Math.PI, Math.abs(len * k) / n) / 2)) : 0);
+  return [x0 - pad, y0 - pad, x1 + pad, y1 + pad];
+}

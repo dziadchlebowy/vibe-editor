@@ -1,5 +1,5 @@
 import { toParams } from '../shared/busStop.ts';
-import { bandZ, applyAlphaMode, triangleTransform, texturePatternMatrix, type SliBand, type SliProfile } from '../shared/sli.ts';
+import { bandZ, applyAlphaMode, splineBounds, triangleTransform, texturePatternMatrix, type SliBand, type SliProfile } from '../shared/sli.ts';
 import type { MapObjPaths, MapOverview, MapSplines, MapStops, MapTileView, RouteSegment, TaskPin, TextureImage, TileCoord, TripRoute } from '../shared/types.ts';
 import { clear, h } from './dom.ts';
 
@@ -1532,6 +1532,8 @@ export class MapGrid {
     }
   }
 
+  private bounds = new WeakMap<number[], [number, number, number, number]>();
+
   private drawSplines(w: number, hh: number): void {
     const data = this.splines;
     if (!data) return;
@@ -1545,8 +1547,13 @@ export class MapGrid {
     for (const t of data.tiles) {
       const left = this.sx(t.x - 0.5, w);
       const top = this.sy(t.y + 0.5, hh);
-      if (left + scale < 0 || top + scale < 0 || left > w || top > hh) continue;
-      for (const s of t.s) visible.push({ left, top, s });
+      // odsiewamy po zasięgu splinu, nie kafla: spline z sąsiada może sięgać na ekran
+      for (const s of t.s) {
+        let b = this.bounds.get(s);
+        if (!b) this.bounds.set(s, (b = splineBounds(s)));
+        if (left + b[2] * mPx < 0 || left + b[0] * mPx > w || top + (300 - b[1]) * mPx < 0 || top + (300 - b[3]) * mPx > hh) continue;
+        visible.push({ left, top, s });
+      }
     }
     // spliny ukryte przez wyłączone „Tylko edytor” ([onlyeditor] w .sli) nie są rysowane ani z ścieżkami
     const shown = visible.filter((v) => !this.hiddenEditorOnly(data.roads[v.s[0]]?.p));

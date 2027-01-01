@@ -18,3 +18,10 @@ test('triangleTransform trafia dokładnie w narożniki', async () => {
   const m = triangleTransform(t, q)!;
   t.forEach(([x, y], i) => assert.ok(Math.hypot(m.a * x + m.c * y + m.e - q[i][0], m.b * x + m.d * y + m.f - q[i][1]) < 1e-9));
 });
+
+test('splineBounds obejmuje cały łuk, także poza kaflem', async () => {
+  const { splineBounds } = await import('../src/shared/sli.ts');
+  assert.deepEqual(splineBounds([0, 290, 10, 90, 100, 0], 0).map(Math.round), [290, 10, 390, 10]);
+  const [x0, , x1, y1] = splineBounds([0, 0, 0, 0, Math.PI * 100, 100], 0); // półokrąg w prawo
+  assert.ok(x0 <= 0 && x1 >= 200 && y1 >= 100);
+});
