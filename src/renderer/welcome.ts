@@ -1,17 +1,30 @@
 import { h } from './dom.ts';
 import type { Recent } from '../main/core/project.ts';
 
-/** Ekran powitalny zasłaniający program, dopóki nie wybrano projektu. */
+/** Ekran powitalny w stylu logowania Windows XP, dopóki nie wybrano projektu. */
 export function showWelcome(recent: Recent[]): void {
-  const error = h('div', { class: 'status' });
+  const error = h('div', { class: 'xpl-error' });
   const open = async (dir?: string): Promise<void> => {
     const r = await window.ve.openProject(dir);
     if (!r.ok) error.textContent = r.error ?? 'Nie udało się otworzyć projektu.';
   };
-  document.body.append(h('div', { style: 'position:fixed;inset:30px 0 0 0;z-index:100;overflow:auto;padding:16px;background:var(--bg, #ece9d8)' },
-    h('h2', {}, 'Witaj w VibeEditor'),
-    ...(recent.length ? recent.map((p) => h('button', { class: 'btn', style: 'display:block;width:100%;text-align:left;margin-bottom:6px', onClick: () => void open(p.dir) },
-      h('b', {}, p.name), h('div', { class: 'hint' }, p.dir))) : [h('p', {}, 'Brak ostatnich projektów.')]),
-    h('button', { class: 'btn primary', onClick: () => void open() }, '📂 Otwórz projekt…'),
-    error));
+  const users = recent.map((p, i) => h('button', { class: 'xpl-user', title: p.dir, onClick: () => void open(p.dir) },
+    h('span', { class: `xpl-avatar a${i % 4}` }, p.name.charAt(0).toUpperCase()),
+    h('span', { class: 'xpl-text' }, h('span', { class: 'xpl-name' }, p.name), h('span', { class: 'xpl-dir' }, p.dir))));
+  document.body.append(h('div', { class: 'xpl' },
+    h('div', { class: 'xpl-band' }),
+    h('div', { class: 'xpl-main' },
+      h('div', { class: 'xpl-brand' }, h('b', {}, 'VibeEditor'), h('span', {}, recent.length ? 'Aby rozpocząć, kliknij swój projekt' : 'Otwórz pierwszy projekt')),
+      h('div', { class: 'xpl-list' }, ...users, error)),
+    h('div', { class: 'xpl-band bottom' },
+      h('button', { class: 'xpl-action', onClick: () => void open() }, h('span', { class: 'xpl-ico green' }, '➜'), 'Otwórz projekt…'),
+      h('button', { class: 'xpl-action', onClick: () => void window.ve.windowControl('close') }, h('span', { class: 'xpl-ico red' }, '⏻'), 'Zakończ'))));
+  users[0]?.focus();
+  document.addEventListener('keydown', (e) => {
+    const at = users.indexOf(document.activeElement as HTMLButtonElement);
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      users[(Math.max(at, 0) + (e.key === 'ArrowDown' ? 1 : users.length - 1)) % users.length]?.focus();
+    } else if (/^[1-9]$/.test(e.key) && !e.ctrlKey) users[Number(e.key) - 1]?.click();
+  });
 }

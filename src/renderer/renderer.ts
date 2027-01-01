@@ -1,5 +1,6 @@
 import { rotatePanel } from './rotatePanel.ts';
 import { backgroundSettings } from './backgroundSettings.ts';
+import { fileMenu } from './fileMenu.ts';
 import { showWelcome } from './welcome.ts';
 import { gridPanel } from './gridPanel.ts';
 import { vibeObjectsPanel } from './vibeObjects.ts';
@@ -2232,7 +2233,8 @@ function mountMapTab(): void {
   modeButtons = {} as Record<MapMode, HTMLButtonElement>;
   modeBars = {} as Record<MapMode, HTMLElement>;
   for (const k of Object.keys(MODE_INFO) as MapMode[]) {
-    modeButtons[k] = h('button', { class: `btn${k === mapMode ? ' active' : ''}`, title: MODE_INFO[k].title, onClick: () => setMapMode(k) }, MODE_INFO[k].label);
+    modeButtons[k] = h('button', { class: `btn${k === mapMode ? ' active' : ''}`, title: MODE_INFO[k].title, onClick: () => setMapMode(k) },
+      h('span', { class: 'mode-ico' }, MODE_INFO[k].label.split(' ')[0]), h('span', {}, MODE_INFO[k].label.slice(MODE_INFO[k].label.indexOf(' ') + 1)));
   }
   modeBars.view = h('div', { class: 'toolbar mode-bar' }, pinBtn, h('span', { class: 'status' }, 'Kliknij przystanek na mapie, aby edytować jego parametry.'));
   modeBars.routes = h('div', { class: 'route-bar mode-bar' }, h('div', { class: 'toolbar' }, h('span', {}, 'Trasa kursu:'), routeSelect, editBtn), routeInfo);
@@ -2748,12 +2750,6 @@ async function init(): Promise<void> {
   document.addEventListener('click', () => {
     document.querySelectorAll<HTMLElement>('.menu').forEach((m) => (m.hidden = true));
   });
-  $('file-btn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    $('file-menu').hidden = !$('file-menu').hidden;
-  });
-  $('open-project-btn').addEventListener('click', () => void ve.openProject().then((r) => r.ok || alert(r.error)));
-  $('close-project-btn').addEventListener('click', () => void ve.closeProject());
   $('settings-btn').addEventListener('click', () => void openSettings(false));
 
   ve.onConsoleLine(appendConsole);
@@ -2787,6 +2783,7 @@ async function init(): Promise<void> {
   updateStatusBar();
 
   const project = await ve.projectState();
+  fileMenu($('file-btn'), $('file-menu'), project.recent, () => void openSettings(false));
   if (!project.open) return showWelcome(project.recent);
   const settings = await ve.getSettings();
   if (!settings.configured) await openSettings(true);
