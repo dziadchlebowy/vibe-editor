@@ -172,6 +172,7 @@ export class MapGrid {
     this.canvas.addEventListener('pointerdown', (e) => this.onPointerDown(e));
     this.canvas.addEventListener('pointermove', (e) => this.onHover(e));
     this.canvas.addEventListener('pointerleave', () => {
+      this.hoverEvent = null;
       this.tip.hidden = true;
       if (this.routeEditing) this.opts.onRouteHover?.(null);
       if (this.linkMode) this.opts.onLinkHover?.(null);
@@ -510,7 +511,20 @@ export class MapGrid {
     return best;
   }
 
+  private hoverEvent: PointerEvent | null = null;
+  /** Wyszukiwanie pod kursorem (przystanki, trasy, spliny) tylko raz na klatkę. */
   private onHover(e: PointerEvent): void {
+    const queued = this.hoverEvent !== null;
+    this.hoverEvent = e;
+    if (queued) return;
+    requestAnimationFrame(() => {
+      const last = this.hoverEvent;
+      this.hoverEvent = null;
+      if (last) this.hover(last);
+    });
+  }
+
+  private hover(e: PointerEvent): void {
     if (this.splineMode) {
       if (e.buttons !== 0) return;
       const r = this.canvas.getBoundingClientRect();
@@ -1344,8 +1358,19 @@ export class MapGrid {
     );
   }
 
+  private cssCache = new Map<string, string>();
+  private cssTheme = '';
+  /** getComputedStyle przy każdej klatce kosztuje; wartości trzymamy do zmiany motywu. */
   private css(name: string, fallback: string): string {
-    return getComputedStyle(document.documentElement).getPropertyValue(name).trim() || fallback;
+    const root = document.documentElement;
+    const theme = `${root.className}|${root.getAttribute('data-theme')}|${root.getAttribute('style')}|${matchMedia('(prefers-color-scheme: dark)').matches}`;
+    if (theme !== this.cssTheme) {
+      this.cssTheme = theme;
+      this.cssCache.clear();
+    }
+    let v = this.cssCache.get(name);
+    if (v === undefined) this.cssCache.set(name, (v = getComputedStyle(root).getPropertyValue(name).trim()));
+    return v || fallback;
   }
 
   private pinShape(x: number, y: number, fill: string, stroke: string): void {
@@ -1586,7 +1611,17 @@ export class MapGrid {
     }
   }
 
+  private frame = 0;
+  /** Najwyżej jedno rysowanie na klatkę, ile by nie przyszło zdarzeń myszy. */
   private draw(): void {
+    if (this.frame) return;
+    this.frame = requestAnimationFrame(() => {
+      this.frame = 0;
+      this.paint();
+    });
+  }
+
+  private paint(): void {
     const ctx = this.ctx;
     const c = this.canvas;
     const w = c.clientWidth;
