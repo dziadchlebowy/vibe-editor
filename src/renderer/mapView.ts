@@ -1,3 +1,4 @@
+import type { SceneryDef, SceneryItem } from '../shared/scenery.ts';
 import { toParams } from '../shared/busStop.ts';
 import { bandZ, applyAlphaMode, splineBounds, triangleTransform, texturePatternMatrix, type SliBand, type SliProfile } from '../shared/sli.ts';
 import type { MapObjPaths, MapOverview, MapSplines, MapStops, MapTileView, RouteSegment, TaskPin, TextureImage, TileCoord, TripRoute } from '../shared/types.ts';
@@ -32,6 +33,20 @@ const DRAG_THRESHOLD = 4;
 const PIN_HIT_RADIUS = 11;
 
 /** info: klik pokazuje informacje · select: klik zaznacza/odznacza kafel · pin: klik ustawia punkt. */
+const SCENERY_MIN_SCALE = 150;
+const SCENERY_SHADES = ['#6f6a63', '#837d74', '#968f84', '#aaa295'];
+interface SceneryShape { runs: [number, Path2D][]; top: number; radius: number }
+function trianglePath(t: Float32Array): Path2D {
+  const p = new Path2D();
+  for (let i = 0; i < t.length; i += 6) {
+    p.moveTo(t[i], t[i + 1]);
+    p.lineTo(t[i + 2], t[i + 3]);
+    p.lineTo(t[i + 4], t[i + 5]);
+    p.closePath();
+  }
+  return p;
+}
+
 export type GridMode = 'info' | 'select' | 'pin';
 
 export interface GridPin {
@@ -1048,6 +1063,62 @@ export class MapGrid {
     ctx.restore();
   }
 
+  private scenery: SceneryItem[] = [];
+  private sceneryLoad: ((paths: string[]) => Promise<[string, SceneryDef | null][]>) | null = null;
+  private sceneryDefs = new Map<string, SceneryShape | null>();
+  private sceneryBusy = false;
+  private sceneryGen = 0;
+  /** Warstwa obiektów scenerii; pusta lista ją wyłącza. */
+  setScenery(items: SceneryItem[], load: (paths: string[]) => Promise<[string, SceneryDef | null][]>): void {
+    this.scenery = items;
+    this.sceneryLoad = load;
+    this.draw();
+  }
+
+  /** Po zmianie folderu OMSI albo ponownym włączeniu warstwy czytamy od nowa. */
+  resetSceneryDefs(): void {
+    this.sceneryDefs.clear();
+    this.sceneryGen++;
+  }
+
+  /** Rysuje tylko obiekty w kadrze; brakujące definicje dociąga porcjami. */
+  private drawScenery(w: number, hh: number): void {
+    if (!this.scenery.length || this.scale < SCENERY_MIN_SCALE) return;
+    const ctx = this.ctx, k = this.scale / 300;
+    const missing = new Set<string>();
+    const shown: { o: SceneryItem; x: number; y: number; def: SceneryShape }[] = [];
+    for (const o of this.scenery) {
+      const x = this.sx(o.x, w), y = this.sy(o.y, hh), def = this.sceneryDefs.get(o.path);
+      const pad = def ? def.radius * k : this.scale / 2;
+      if (x < -pad || y < -pad || x > w + pad || y > hh + pad) continue;
+      if (def === undefined) missing.add(o.path);
+      else if (def && def.radius * k >= 1) shown.push({ o, x, y, def });
+    }
+    shown.sort((a, b) => a.def.top - b.def.top);
+    for (const { o, x, y, def } of shown) {
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(k, -k);
+      ctx.rotate((-o.rot * Math.PI) / 180);
+      for (const [shade, p] of def.runs) {
+        ctx.fillStyle = SCENERY_SHADES[shade];
+        ctx.fill(p);
+      }
+      ctx.restore();
+    }
+    if (missing.size && !this.sceneryBusy && this.sceneryLoad) {
+      this.sceneryBusy = true;
+      const gen = this.sceneryGen;
+      void this.sceneryLoad([...missing].slice(0, 25))
+        .then((defs) => {
+          if (gen !== this.sceneryGen) return;
+          for (const [rel, d] of defs) this.sceneryDefs.set(rel, d && { top: d.top, radius: d.radius, runs: d.runs.map((r): [number, Path2D] => [r.shade, trianglePath(r.tris)]) });
+        })
+        .finally(() => { this.sceneryBusy = false; })
+        .then(() => this.draw(), () => undefined);
+    }
+  }
+
   private outline: { points: [number, number][]; closed: boolean } = { points: [], closed: false };
   placed: import('../shared/vibeObject.ts').PlacedVibe[] = [];
   setPlaced(list: MapGrid['placed']): void {
@@ -1753,6 +1824,7 @@ export class MapGrid {
     }
 
     this.drawSplines(w, hh);
+    this.drawScenery(w, hh);
     this.drawObjPaths(w, hh);
     this.drawStops(w, hh);
     this.drawStreetGrid(w, hh);

@@ -743,6 +743,22 @@ const underlayControls = (() => {
   return { el: h('span', {}, h('label', { class: 'tt-check' }, cb, 'Podkład'), source, pick, info), load };
 })();
 
+const sceneryControls = (() => {
+  const cb = h('input', { type: 'checkbox', checked: localStorage.getItem('scenery') === 'on' });
+  const info = h('span', { class: 'hint' });
+  const load = async (): Promise<void> => {
+    const r = cb.checked ? await ve.listScenery() : null;
+    info.textContent = !r ? '' : r.ok ? `${r.items.length} szt. (widoczne po przybliżeniu)` : 'brak folderu OMSI';
+    mapGrid.setScenery(r?.items ?? [], (paths) => ve.sceneryDefs(paths));
+  };
+  cb.addEventListener('change', () => {
+    localStorage.setItem('scenery', cb.checked ? 'on' : 'off');
+    mapGrid.resetSceneryDefs();
+    void load();
+  });
+  return { el: h('span', {}, h('label', { class: 'tt-check' }, cb, 'Obiekty scenerii'), info), load };
+})();
+
 function layerBox(label: string, title: string, key: keyof typeof mapLayers): HTMLElement {
   const cb = h('input', { type: 'checkbox', checked: mapLayers[key] });
   cb.title = title;
@@ -2271,6 +2287,7 @@ function mountMapTab(): void {
       layerBox('Ścieżki', 'Ścieżki ruchu ze splinów (po przeskanowaniu mapy)', 'paths'),
       layerBox('Przystanki', 'Przystanki (obiekty z [busstop]); najedź, by zobaczyć nazwę, kliknij, by edytować', 'stops'),
           underlayControls.el,
+          sceneryControls.el,
         ),
       ),
     ),
@@ -2299,6 +2316,7 @@ async function refreshMap(): Promise<void> {
   mapGrid.setObjPaths(await ve.getMapObjPaths());
   mapGrid.setPlaced(await ve.listVibeObjects());
   await underlayControls.load();
+  await sceneryControls.load();
   await applyMapSettings();
   roadsView.setCatalog(catalog);
   objectsView.setCatalog(catalog);
@@ -2724,6 +2742,7 @@ async function openSettings(forced: boolean): Promise<void> {
     }
     finish();
     void underlayControls.load();
+    void sceneryControls.load();
     await refreshTasks();
     await applyMapSettings();
   });

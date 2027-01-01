@@ -1,4 +1,5 @@
 import { readTiles } from './core/tripRoute.ts';
+import { listScenery, sceneryDefs } from './core/scenery.ts';
 import { listUnderlays } from './core/underlay.ts';
 import { rotatePreview } from './core/rotatePreview.ts';
 import { rotateArea, type RotateReq } from './core/rotateArea.ts';
@@ -654,6 +655,12 @@ function registerIpc(): void {
     const d = mapDir();
     return d ? rotatePreview(d, poly) : { lines: [], points: [] };
   });
+  ipcMain.handle('scenery:list', () => {
+    const d = mapDir();
+    if (!d || !settings.omsiDir || !fs.existsSync(path.join(settings.omsiDir, 'Sceneryobjects'))) return { ok: false, items: [] };
+    return { ok: true, items: listScenery(d) };
+  });
+  ipcMain.handle('scenery:defs', (_e, paths: string[]) => sceneryDefs(settings.omsiDir, paths));
   ipcMain.handle('vo:list', () => {
     const d = mapDir();
     return d ? listObjects(settings.omsiDir, d) : [];

@@ -115,6 +115,8 @@ export interface VeApi {
   /** Okno bez natywnej ramki (motyw XP): własne przyciski minimalizuj / maksymalizuj / zamknij. */
   newVibeObject(sub: string, name: string): Promise<OkResult>;
   saveVibeObject(sub: string, req: import('./vibeObject.ts').VibeObjectReq): Promise<OkResult>;
+  listScenery(): Promise<{ ok: boolean; items: import('./scenery.ts').SceneryItem[] }>;
+  sceneryDefs(paths: string[]): Promise<[string, import('./scenery.ts').SceneryDef | null][]>;
   listVibeObjects(): Promise<import('./vibeObject.ts').PlacedVibe[]>;
   exportMap(meta: import('../main/core/exportMeta.ts').MapMeta): Promise<OkResult & { path?: string }>;
   onExportProgress(cb: (done: number, total: number) => void): void;

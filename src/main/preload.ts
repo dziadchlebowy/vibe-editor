@@ -44,6 +44,8 @@ const api: VeApi = {
   planLink: (a, b) => ipcRenderer.invoke('link:plan', a, b),
   newVibeObject: (sub, name) => ipcRenderer.invoke('vo:new', sub, name),
   saveVibeObject: (sub, req) => ipcRenderer.invoke('vo:save', sub, req),
+  listScenery: () => ipcRenderer.invoke('scenery:list'),
+  sceneryDefs: (paths) => ipcRenderer.invoke('scenery:defs', paths),
   listVibeObjects: () => ipcRenderer.invoke('vo:list'),
   exportMap: (meta) => ipcRenderer.invoke('map:export', meta),
   onExportProgress: (cb) => { ipcRenderer.on('export:progress', (_e, done, total) => cb(done, total)); },
