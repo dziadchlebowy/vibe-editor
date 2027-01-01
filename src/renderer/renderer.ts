@@ -2750,7 +2750,6 @@ async function init(): Promise<void> {
   document.addEventListener('click', () => {
     document.querySelectorAll<HTMLElement>('.menu').forEach((m) => (m.hidden = true));
   });
-  $('settings-btn').addEventListener('click', () => void openSettings(false));
 
   ve.onConsoleLine(appendConsole);
   ve.onRunState((s) => {
@@ -2783,7 +2782,7 @@ async function init(): Promise<void> {
   updateStatusBar();
 
   const project = await ve.projectState();
-  fileMenu($('file-btn'), $('file-menu'), project.recent, () => void openSettings(false));
+  fileMenu($('file-btn'), $('file-menu'), project.recent, () => void openSettings(false), () => void exportToOmsi());
   if (!project.open) return showWelcome(project.recent);
   const settings = await ve.getSettings();
   if (!settings.configured) await openSettings(true);
@@ -2799,7 +2798,7 @@ ve.onExportProgress((done, total) => {
   exportBar.value = done;
   exportText.textContent = `Eksport mapy: ${done} / ${total} plików (${Math.floor((done * 100) / total)}%)`;
 });
-$('export-btn').addEventListener('click', async () => {
+async function exportToOmsi(): Promise<void> {
   const meta = await ve.getExportMeta();
   if (!meta) return alert('Brak skonfigurowanej mapy.');
   const name = h('input', { type: 'text', value: meta.name });
@@ -2819,7 +2818,7 @@ $('export-btn').addEventListener('click', async () => {
       void runExport({ addDate: addDate.checked, name: name.value, friendlyname: friendly.value, description: desc.value });
     } }, 'Eksportuj'),
   );
-});
+}
 
 async function runExport(meta: Parameters<typeof ve.exportMap>[0]): Promise<void> {
   exportBar.removeAttribute('value');

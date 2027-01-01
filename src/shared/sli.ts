@@ -17,6 +17,8 @@ export interface SliBand {
 
 export interface SliProfile {
   textures: string[];
+  /** [matl_alpha] dla każdej tekstury: 0 = nieprzezroczysta, 1 = wycinana (1 bit), 2 = płynne mieszanie. */
+  alpha: number[];
   bands: SliBand[];
   /** Plik zawiera znacznik [onlyeditor]: spline jest pomocniczy, widoczny tylko w edytorze. */
   onlyEditor: boolean;
@@ -36,6 +38,7 @@ export const DEFAULT_VS = 0.1;
 export function parseSliProfile(text: string): SliProfile {
   const lines = text.split(/\r?\n/).map((l) => l.trim());
   const textures: string[] = [];
+  const alpha: number[] = [];
   const profiles: { tex: number; pts: { x: number; y: number; u: number; v: number | null }[] }[] = [];
   let onlyEditor = false;
   let cur: (typeof profiles)[number] | null = null;
@@ -48,8 +51,16 @@ export function parseSliProfile(text: string): SliProfile {
     } else if (m === '[texture]') {
       let j = i + 1;
       while (j < lines.length && lines[j] === '') j++;
-      if (j < lines.length && !lines[j].startsWith('[')) textures.push(lines[j]);
+      if (j < lines.length && !lines[j].startsWith('[')) {
+        textures.push(lines[j]);
+        alpha.push(0);
+      }
       cur = null;
+    } else if (m === '[matl_alpha]') {
+      let j = i + 1;
+      while (j < lines.length && lines[j] === '') j++;
+      const mode = num(lines[j] ?? '');
+      if (textures.length && (mode === 1 || mode === 2)) alpha[textures.length - 1] = mode;
     } else if (m === '[profile]') {
       let j = i + 1;
       while (j < lines.length && lines[j] === '') j++;
@@ -76,7 +87,7 @@ export function parseSliProfile(text: string): SliProfile {
       bands.push({ x0: a.x, x1: b.x, y0: a.y, y1: b.y, u0: a.u, u1: b.u, tex: p.tex, vs: Math.abs(vs) < 1e-9 ? DEFAULT_VS : vs });
     }
   }
-  return { textures, bands, onlyEditor };
+  return { textures, alpha, bands, onlyEditor };
 }
 
 /**
@@ -98,4 +109,22 @@ export function texturePatternMatrix(o: { px: number; py: number; phi: number; m
     e: o.px + (rX * off + dX * along) * o.mPx,
     f: o.py + (rY * off + dY * along) * o.mPx,
   };
+}
+
+/**
+ * Stosuje [matl_alpha] do pikseli RGBA (w miejscu): 0 ignoruje kanał alfa, 1 tnie na progu 50%, 2 zostawia.
+ * Zwraca średni kolor widocznych pikseli i pokrycie (0–1).
+ */
+export function applyAlphaMode(data: Uint8ClampedArray, mode: number): { avg: [number, number, number]; cover: number } {
+  let r = 0, g = 0, b = 0, sum = 0;
+  for (let i = 0; i < data.length; i += 4) {
+    if (mode !== 2) data[i + 3] = mode === 1 && data[i + 3] < 128 ? 0 : 255;
+    const a = data[i + 3] / 255;
+    r += data[i] * a;
+    g += data[i + 1] * a;
+    b += data[i + 2] * a;
+    sum += a;
+  }
+  const n = sum || 1;
+  return { avg: [Math.round(r / n), Math.round(g / n), Math.round(b / n)], cover: sum / (data.length / 4 || 1) };
 }

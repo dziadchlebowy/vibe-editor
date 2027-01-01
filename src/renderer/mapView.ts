@@ -1,5 +1,5 @@
 import { toParams } from '../shared/busStop.ts';
-import { bandZ, texturePatternMatrix, type SliBand, type SliProfile } from '../shared/sli.ts';
+import { bandZ, applyAlphaMode, texturePatternMatrix, type SliBand, type SliProfile } from '../shared/sli.ts';
 import type { MapObjPaths, MapOverview, MapSplines, MapStops, MapTileView, RouteSegment, TaskPin, TextureImage, TileCoord, TripRoute } from '../shared/types.ts';
 import { clear, h } from './dom.ts';
 
@@ -11,6 +11,8 @@ import { clear, h } from './dom.ts';
 
 /** Tekstura splinu: bitmapy kolejnych poziomów pomniejszenia (mipmapy) i wzory canvas do ich rysowania, kolor średni. */
 interface TexEntry {
+  alpha: number;
+  cover: number;
   w: number;
   h: number;
   avg: [number, number, number];
@@ -284,7 +286,10 @@ export class MapGrid {
           return;
         }
         const data = new ImageData(new Uint8ClampedArray(img.data), img.w, img.h);
-        const entry: TexEntry = { w: img.w, h: img.h, avg: img.avg, mips: [await createImageBitmap(data)], pats: [] };
+        const prof = this.profiles.get(sli);
+        const mode = prof && prof !== 'loading' ? (prof.alpha[prof.textures.indexOf(name)] ?? 0) : 0;
+        const look = applyAlphaMode(data.data, mode);
+        const entry: TexEntry = { w: img.w, h: img.h, avg: look.avg, alpha: mode, cover: look.cover, mips: [await createImageBitmap(data)], pats: [] };
         this.texImgs.set(key, entry);
         // dalsze poziomy pomniejszenia: wybierane przy rysowaniu, gdy tekstura jest gęstsza niż ekran
         for (let l = 1; l <= 4 && img.w >> l >= 1 && img.h >> l >= 1; l++) {
@@ -1547,12 +1552,22 @@ export class MapGrid {
         const [uA, uB] = s[6] ? [-band.x0, -band.x1] : [band.x0, band.x1];
         this.strip(left, top, s, uA, uB, mPx);
         const color = this.bandColor(s[0], sli, band, texturesOn);
-        ctx.fillStyle = color;
-        ctx.fill();
-        // cienki kontur tym samym kolorem domyka szczeliny między sąsiednimi pasami (antyaliasing)
-        ctx.lineWidth = 0.7;
-        ctx.strokeStyle = color;
-        ctx.stroke();
+        const prof = this.profiles.get(sli);
+        const tex = texturesOn && prof && prof !== 'loading' ? this.textureFor(sli, prof.textures[band.tex]) : null;
+        const clear = !!tex && tex.alpha > 0;
+        // przezroczysty pas z wzorem nie może mieć pod spodem pełnego koloru; bez wzoru kryje tyle, ile tekstura
+        if (!clear || this.texBudget <= 0) {
+          ctx.globalAlpha = clear ? tex.cover : 1;
+          ctx.fillStyle = color;
+          ctx.fill();
+          if (!clear) {
+            // cienki kontur tym samym kolorem domyka szczeliny między sąsiednimi pasami (antyaliasing)
+            ctx.lineWidth = 0.7;
+            ctx.strokeStyle = color;
+            ctx.stroke();
+          }
+          ctx.globalAlpha = 1;
+        }
         if (this.texBudget > 0 && texturesOn) this.texturedBand(left, top, s, sli, band, mPx);
         continue;
       }

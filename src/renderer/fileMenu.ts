@@ -2,7 +2,7 @@ import { clear, h } from './dom.ts';
 import type { Recent } from '../main/core/project.ts';
 
 /** Menu „Plik” jak w XP: litery dostępu, ostatnie projekty jako „1 Nazwa”, Alt+P, strzałki, Esc. */
-export function fileMenu(button: HTMLElement, menu: HTMLElement, recent: Recent[], openSettings: () => void): void {
+export function fileMenu(button: HTMLElement, menu: HTMLElement, recent: Recent[], openSettings: () => void, exportMap: () => void): void {
   const open = (dir?: string): void => void window.ve.openProject(dir).then((r) => r.ok || alert(r.error));
   const item = (key: string, label: string, action: () => void, extra = '', title = '') => {
     const at = label.indexOf(key);
@@ -15,6 +15,7 @@ export function fileMenu(button: HTMLElement, menu: HTMLElement, recent: Recent[
     item('O', 'Otwórz projekt…', () => open(), 'Ctrl+O'),
     item('Z', 'Zamknij projekt', () => void window.ve.closeProject()),
     sep(),
+    item('E', 'Eksportuj do OMSI…', exportMap),
     item('U', 'Ustawienia…', openSettings, 'Ctrl+,'),
     sep(),
     ...recent.slice(0, 9).map((p, i) => item(String(i + 1), `${i + 1} ${p.name}`, () => open(p.dir), '', p.dir)),
