@@ -9,6 +9,7 @@ import { exportMap } from './core/exportMap.ts';
 import { listObjects, newObject, saveObject } from './core/vibeObject.ts';
 import type { VibeObjectReq } from '../shared/vibeObject.ts';
 import { gridWarp } from './core/gridWarp.ts';
+import { readArcs, sectionReport } from './core/streetSection.ts';
 import { readBackground, writeBackground } from './core/background.ts';
 import type { Background, BackgroundInfo } from '../shared/background.ts';
 import { addRecent, gitOrigin, listRecent, readProject, writeProject } from './core/project.ts';
@@ -502,8 +503,10 @@ function registerIpc(): void {
     if (dir !== mapDir()) return fail('Zmieniono mapę — otwórz tryb ponownie.');
     if (!(radius > 0)) return fail('Promień musi być dodatni.');
     try {
-      const warp = gridWarp(loadVibeGrid(dir), data, radius);
+      const before = loadVibeGrid(dir), arcs = readArcs(dir);
+      const warp = gridWarp(before, data, radius, arcs);
       const r = await rotateArea(dir, { poly: [], angle: 0, dx: 0, dy: 0, dryRun, addTiles: true }, undefined, warp);
+      if (r.ok) r.warnings.unshift(...sectionReport(before, data, arcs, radius));
       if (r.ok && !dryRun) {
         // stara siatka trafia do tej samej kopii co kafle
         const grid = path.join(dir, 'VibeGrid');

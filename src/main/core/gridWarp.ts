@@ -4,6 +4,7 @@
  */
 import { angDelta, deg, rad, type PlannedArc } from '../../shared/arcs.ts';
 import type { VibeGridData } from '../../shared/vibeGrid.ts';
+import { findSections, sectionFrames } from './streetSection.ts';
 
 export type Warp = (x: number, y: number) => [number, number];
 
@@ -13,9 +14,12 @@ interface Seg { ax: number; ay: number; bx: number; by: number; adx: number; ady
 /**
  * Geometria przy przesuniętej ulicy idzie razem z nią (przesunięcie interpolowane wzdłuż odcinka), a nieprzesunięte
  * punkty i ulice trzymają swoje otoczenie w miejscu. Efekt zanika do zera w odległości `radius` metrów od przesuwanej
- * ulicy i nigdy nie sięga dalej. Zbyt duże przesunięcie jak na ten zasięg rzuca błąd, bo geometria zawinęłaby się.
+ * ulicy i nigdy nie sięga dalej.
+ * Gdy podane są spliny (`arcs`), pas ulicy rozpoznany wzdłuż osi jest przebudowywany w układzie tej osi: odległości
+ * od niej (szerokości jezdni i chodników) się nie zmieniają, a płynne pole działa tylko poza pasem.
+ * Zbyt duże przesunięcie jak na ten zasięg rzuca błąd, bo geometria zawinęłaby się.
  */
-export function gridWarp(before: VibeGridData, after: VibeGridData, radius: number): Warp {
+export function gridWarp(before: VibeGridData, after: VibeGridData, radius: number, arcs: PlannedArc[] = []): Warp {
   const old = new Map(before.points.map((p) => [p.id, p]));
   const metres = (u: number) => (u + 0.5) * 300;
   const nodes = new Map(after.points.map((p) => {
@@ -38,7 +42,7 @@ export function gridWarp(before: VibeGridData, after: VibeGridData, radius: numb
   for (const l of after.lines) for (let i = 1; i < l.points.length; i++) add(l.points[i - 1], l.points[i]);
   for (const id of nodes.keys()) if (!used.has(id)) add(id, id);
 
-  return (x, y) => {
+  const field: Warp = (x, y) => {
     let sum = 0, dx = 0, dy = 0, strength = 0;
     for (const s of segs) {
       const vx = s.bx - s.ax, vy = s.by - s.ay, len2 = vx * vx + vy * vy;
@@ -54,6 +58,33 @@ export function gridWarp(before: VibeGridData, after: VibeGridData, radius: numb
       }
     }
     return strength ? [x + (strength * dx) / sum, y + (strength * dy) / sum] : [x, y];
+  };
+
+  const frames = sectionFrames(before, after);
+  // pas najwyżej 0,8 zasięgu, żeby zostało miejsce na płynne przejście
+  const strips = findSections(before, arcs).flatMap((sec, i) => {
+    const frame = frames[i];
+    return frame && sec.width ? [{ frame, width: Math.min(sec.width, radius * 0.8) }] : [];
+  });
+  if (!strips.length) return field;
+
+  return (x, y) => {
+    let cover = 0, sum = 0, dx = 0, dy = 0;
+    for (const { frame, width } of strips) {
+      const p = frame.at(x, y);
+      if (p.d >= radius) continue;
+      const k = Math.max(0, Math.min(1, (p.d - width) / (radius - width)));
+      const c = 1 - k * k * (3 - 2 * k);
+      // na załamaniu rządzi odcinek, w którego zakresie leży punkt
+      const weight = (c * Math.max(1e-6, 1 - p.over / 3) ** 4) / (p.d * p.d + 1);
+      cover = Math.max(cover, c);
+      sum += weight;
+      dx += weight * p.dx;
+      dy += weight * p.dy;
+    }
+    const [fx, fy] = field(x, y);
+    if (!sum) return [fx, fy];
+    return [fx + cover * (x + dx / sum - fx), fy + cover * (y + dy / sum - fy)];
   };
 }
 

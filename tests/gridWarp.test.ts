@@ -72,3 +72,23 @@ test('poza zasięgiem nic się nie rusza, a za duże przesunięcie jest odrzucan
   const far: VibeGridData = { points: [pt('a', 0, 100), pt('b', 100, 700), pt('c', 200, 100)], lines };
   assert.throws(() => gridWarp(before, far, 60), /600 m.*900 m/);
 });
+
+test('przekrój ulicy: jezdnia i chodniki zachowują odstępy i zostają proste i połączone', () => {
+  const ab = [{ id: 'l', name: '', points: ['a', 'b'] }];
+  const was: VibeGridData = { points: [pt('a', 0, 100), pt('b', 200, 100)], lines: ab };
+  const now: VibeGridData = { points: [pt('a', 0, 100), pt('b', 200, 130)], lines: ab };
+  const arcs = [-7, 0, 7].flatMap((u) => [0, 100].map((x) => ({ x, y: 100 + u, heading: 90, length: 100, radius: 0 })));
+  const w = gridWarp(was, now, 60, [...arcs, { x: 50, y: 160, heading: 90, length: 50, radius: 0 }]);
+  const len = Math.hypot(200, 30);
+  const offset = (x: number, y: number) => ((y - 100) * 200 - x * 30) / len;
+  for (const u of [-7, 0, 7]) {
+    const [first, second] = arcs.filter((a) => a.y === 100 + u).map((a) => warpArc(a, w)!);
+    assert.equal(first.radius, 0);
+    const end = arcEnd(first);
+    near(end.x, second.x);
+    near(end.y, second.y);
+    near(offset(first.x, first.y), u);
+    near(offset(end.x, end.y), u);
+  }
+  assert.deepEqual(w(100, 200), [100, 200]);
+});
