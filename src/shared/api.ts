@@ -121,6 +121,9 @@ export interface VeApi {
   getBackground(): Promise<import('./background.ts').BackgroundInfo | null>;
   pickBackground(bg: import('./background.ts').Background): Promise<import('./background.ts').BackgroundInfo | null>;
   saveBackground(dir: string, bg: import('./background.ts').Background): Promise<OkResult>;
+  projectState(): Promise<{ open: boolean; recent: import('../main/core/project.ts').Recent[] }>;
+  openProject(dir?: string): Promise<OkResult>;
+  closeProject(): Promise<void>;
   pickUnderlayDir(): Promise<string>;
   listUnderlays(dir: string): Promise<import('../main/core/underlay.ts').Underlay[]>;
   readUnderlay(file: string): Promise<Uint8Array | null>;

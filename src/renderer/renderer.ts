@@ -1,5 +1,6 @@
 import { rotatePanel } from './rotatePanel.ts';
 import { backgroundSettings } from './backgroundSettings.ts';
+import { showWelcome } from './welcome.ts';
 import { gridPanel } from './gridPanel.ts';
 import { vibeObjectsPanel } from './vibeObjects.ts';
 import { arcEnd, arcPoints } from '../shared/arcs.ts';
@@ -2747,6 +2748,12 @@ async function init(): Promise<void> {
   document.addEventListener('click', () => {
     document.querySelectorAll<HTMLElement>('.menu').forEach((m) => (m.hidden = true));
   });
+  $('file-btn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    $('file-menu').hidden = !$('file-menu').hidden;
+  });
+  $('open-project-btn').addEventListener('click', () => void ve.openProject().then((r) => r.ok || alert(r.error)));
+  $('close-project-btn').addEventListener('click', () => void ve.closeProject());
   $('settings-btn').addEventListener('click', () => void openSettings(false));
 
   ve.onConsoleLine(appendConsole);
@@ -2779,6 +2786,8 @@ async function init(): Promise<void> {
   await refreshMap();
   updateStatusBar();
 
+  const project = await ve.projectState();
+  if (!project.open) return showWelcome(project.recent);
   const settings = await ve.getSettings();
   if (!settings.configured) await openSettings(true);
 }

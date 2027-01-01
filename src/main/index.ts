@@ -10,6 +10,7 @@ import type { VibeObjectReq } from '../shared/vibeObject.ts';
 import { gridWarp } from './core/gridWarp.ts';
 import { readBackground, writeBackground } from './core/background.ts';
 import type { Background, BackgroundInfo } from '../shared/background.ts';
+import { addRecent, gitOrigin, listRecent, readProject, writeProject } from './core/project.ts';
 import { loadVibeGrid, saveVibeGrid } from './core/vibeGrid.ts';
 import type { VibeGridData } from '../shared/vibeGrid.ts';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
@@ -142,6 +143,45 @@ function inspectWorkDir(dir: string): InspectResult {
   };
 }
 
+let projectOpen = false;
+const recentFile = (): string => path.join(app.getPath('userData'), 'recent-projects.json');
+
+function showMainSize(): void {
+  if (!win || projectOpen) return;
+  win.setMinimumSize(820, 560);
+  win.setSize(1100, 760);
+  win.center();
+}
+
+/** Przełącza projekt bez dotykania repo; podpinanie repo robi dopiero zatwierdzenie Ustawień. */
+async function openProject(dir?: string): Promise<OkResult> {
+  if (saving || indexing || runner.state.status !== 'idle') return fail('Poczekaj, aż skończy się bieżąca operacja.');
+  if (!dir) {
+    const r = await dialog.showOpenDialog({ title: 'Otwórz projekt', properties: ['openDirectory'] });
+    if (r.canceled) return { ok: true };
+    dir = r.filePaths[0];
+  }
+  const seen = inspectWorkDir(dir);
+  if (!seen.ok) return fail(seen.error ?? 'To nie jest folder projektu.');
+  const vep = readProject(dir);
+  const maps = findMapFolders(dir);
+  const map = maps.find((m) => m.folder === vep.mapFolder) ?? (maps.length === 1 ? maps[0] : undefined);
+  const remoteUrl = gitOrigin(dir) || vep.remoteUrl || '';
+  const ready = !!map && !!gitOrigin(dir) && !!settings.omsiDir;
+  settings = { ...settings, workDir: dir, mapFolder: map?.folder ?? '', remoteUrl, workOnMain: vep.workOnMain ?? false, configured: ready };
+  clearUndo();
+  showMainSize();
+  projectOpen = true;
+  if (ready) {
+    saveSettings(settingsFile(), settings);
+    writeProject(dir, settings);
+    addRecent(recentFile(), dir, map.folder);
+    if (!loadMapIndex(dir)) void runIndex();
+  }
+  win?.webContents.reload(); // świeży interfejs dla nowego projektu
+  return { ok: true };
+}
+
 async function saveAll(req: SaveRequest): Promise<OkResult> {
   if (saving) return fail('Trwa zapisywanie ustawień.');
   if (runner.state.status !== 'idle') return fail('Nie można zmieniać ustawień, gdy Claude pracuje. Zatrzymaj prompt.');
@@ -175,6 +215,8 @@ async function saveAll(req: SaveRequest): Promise<OkResult> {
     });
     if (changed) emit('app', `Zaktualizowano ${path.join(map.folder, 'global.cfg')}.`);
 
+    writeProject(req.workDir, { mapFolder: map.folder, remoteUrl, workOnMain: req.workOnMain });
+    addRecent(recentFile(), req.workDir, map.folder);
     const prev = settings;
     const next = { workDir: req.workDir, remoteUrl, workOnMain: req.workOnMain };
     if (needsRepoSetup(prev, next, fs.existsSync(path.join(req.workDir, '.git')))) {
@@ -276,10 +318,10 @@ function applyFailedNow(stableMs: number): void {
 
 function createWindow(): void {
   win = new BrowserWindow({
-    width: 1100,
-    height: 760,
-    minWidth: 820,
-    minHeight: 560,
+    width: 560,
+    height: 440,
+    minWidth: 480,
+    minHeight: 380,
     backgroundColor: '#ece9d8',
     title: 'VibeEditor',
     icon: path.join(__dirname, '..', 'renderer', process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
@@ -305,6 +347,22 @@ function registerIpc(): void {
     const opts = { title, properties: ['openDirectory' as const] };
     const r = win ? await dialog.showOpenDialog(win, opts) : await dialog.showOpenDialog(opts);
     return r.canceled ? null : r.filePaths[0];
+  });
+  ipcMain.handle('project:state', () => {
+    const recent = listRecent(recentFile());
+    // dotychczasowa konfiguracja (sprzed plików .vep) też ma być na liście
+    if (!recent.length && settings.configured && isDir(settings.workDir)) recent.push({ dir: settings.workDir, name: settings.mapFolder });
+    return { open: projectOpen, recent };
+  });
+  ipcMain.handle('project:open', (_e, dir?: string) => openProject(dir));
+  ipcMain.handle('project:close', () => {
+    if (saving || indexing || runner.state.status !== 'idle') return;
+    projectOpen = false;
+    win?.setMinimumSize(480, 380);
+    win?.unmaximize();
+    win?.setSize(560, 440);
+    win?.center();
+    win?.webContents.reload();
   });
   ipcMain.handle('work:inspect', (_e, dir: string) => inspectWorkDir(dir));
   ipcMain.handle('settings:save', (_e, req: SaveRequest) => saveAll(req));
@@ -765,6 +823,7 @@ function buildMenu(): void {
       {
         label: 'Plik',
         submenu: [
+          { label: 'Otwórz projekt…', accelerator: 'CmdOrCtrl+O', click: () => void openProject().then((r) => r.ok || dialog.showErrorBox('VibeEditor', r.error ?? '')) },
           { label: 'Ustawienia…', accelerator: 'CmdOrCtrl+,', click: () => win?.webContents.send('ui:openSettings') },
           { type: 'separator' },
           { role: 'quit', label: 'Zakończ' },
@@ -805,12 +864,8 @@ if (!app.requestSingleInstanceLock()) {
     emit('app', 'VibeEditor uruchomiony.');
     // Claude Free nie daje sygnału końca pracy, więc failed.ve (gdy się pojawi) łapiemy okresowo
     setInterval(() => {
-      if (settings.configured && runner.state.status !== 'running') applyFailedNow(2000);
+      if (projectOpen && settings.configured && runner.state.status !== 'running') applyFailedNow(2000);
     }, 3000);
-    // stary lub brakujący indeks (np. po aktualizacji aplikacji) odbudowujemy automatycznie
-    if (settings.configured && settings.workDir && settings.mapFolder && !loadMapIndex(settings.workDir)) {
-      void runIndex();
-    }
   });
 
   app.on('window-all-closed', () => {

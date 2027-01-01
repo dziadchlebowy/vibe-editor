@@ -656,3 +656,7 @@ input, textarea, .console-out { user-select: text; }
 .vo-panel canvas { align-self: center; }
 .vo-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
 .vo-grid label { display: flex; flex-direction: column; justify-content: space-between; }
+
+/* menu „Plik” (style w CSS: CSP blokuje atrybuty style w index.html) */
+.menu-anchor { position: relative; }
+#file-menu { white-space: nowrap; z-index: 50; }
