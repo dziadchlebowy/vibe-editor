@@ -128,3 +128,19 @@ export function applyAlphaMode(data: Uint8ClampedArray, mode: number): { avg: [n
   const n = sum || 1;
   return { avg: [Math.round(r / n), Math.round(g / n), Math.round(b / n)], cover: sum / (data.length / 4 || 1) };
 }
+
+type Pt = [number, number];
+
+/** Macierz canvas (a…f) przenosząca trójkąt tekstury `t` dokładnie na trójkąt ekranu `q`; null dla zdegenerowanego. */
+export function triangleTransform(t: [Pt, Pt, Pt], q: [Pt, Pt, Pt]): { a: number; b: number; c: number; d: number; e: number; f: number } | null {
+  const [X1, Y1, X2, Y2] = [t[1][0] - t[0][0], t[1][1] - t[0][1], t[2][0] - t[0][0], t[2][1] - t[0][1]];
+  const det = X1 * Y2 - X2 * Y1;
+  if (Math.abs(det) < 1e-9) return null;
+  const solve = (i: 0 | 1): [number, number, number] => {
+    const p = q[1][i] - q[0][i], r = q[2][i] - q[0][i];
+    const m = (p * Y2 - r * Y1) / det, n = (r * X1 - p * X2) / det;
+    return [m, n, q[0][i] - m * t[0][0] - n * t[0][1]];
+  };
+  const [a, c, e] = solve(0), [b, d, f] = solve(1);
+  return { a, b, c, d, e, f };
+}

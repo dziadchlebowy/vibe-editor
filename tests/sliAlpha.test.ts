@@ -10,3 +10,11 @@ test('[matl_alpha] przypisuje się do poprzedniej tekstury i steruje kanałem al
     assert.deepEqual([px[3], px[7]], out);
   }
 });
+
+test('triangleTransform trafia dokładnie w narożniki', async () => {
+  const { triangleTransform } = await import('../src/shared/sli.ts');
+  const t: [[number, number], [number, number], [number, number]] = [[0, 5], [10, 5], [10, 25]];
+  const q: typeof t = [[100, 100], [130, 90], [140, 160]];
+  const m = triangleTransform(t, q)!;
+  t.forEach(([x, y], i) => assert.ok(Math.hypot(m.a * x + m.c * y + m.e - q[i][0], m.b * x + m.d * y + m.f - q[i][1]) < 1e-9));
+});

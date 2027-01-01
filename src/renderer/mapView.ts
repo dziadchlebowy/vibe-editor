@@ -1,5 +1,5 @@
 import { toParams } from '../shared/busStop.ts';
-import { bandZ, applyAlphaMode, texturePatternMatrix, type SliBand, type SliProfile } from '../shared/sli.ts';
+import { bandZ, applyAlphaMode, triangleTransform, texturePatternMatrix, type SliBand, type SliProfile } from '../shared/sli.ts';
 import type { MapObjPaths, MapOverview, MapSplines, MapStops, MapTileView, RouteSegment, TaskPin, TextureImage, TileCoord, TripRoute } from '../shared/types.ts';
 import { clear, h } from './dom.ts';
 
@@ -1461,6 +1461,10 @@ export class MapGrid {
     if (!bmp) return;
     const pat = (entry.pats[lvl] ??= ctx.createPattern(bmp, 'repeat'));
     if (!pat) return;
+    if (k !== 0) {
+      this.curvedTexture(left, top, s, band, [x0, x1], kU, mPx, pat, bmp, entry.alpha);
+      return;
+    }
     for (let c = 0; c < chunks; c++) {
       if (this.texBudget-- <= 0) return;
       const t0 = c / chunks;
@@ -1475,6 +1479,56 @@ export class MapGrid {
       this.strip(left, top, s, x0, x1, mPx, t0, t1);
       ctx.fillStyle = pat;
       ctx.fill();
+    }
+  }
+
+  /**
+   * Tekstura na łuku: pas dzielony na trójkąty, każdy z własnym przekształceniem z narożników, więc wzór jest ciągły
+   * na stykach (obie krawędzie dostają to samo V co oś, jak w OMSI). Gęstość podziału zależy od zbliżenia.
+   */
+  private curvedTexture(left: number, top: number, s: number[], band: SliBand, xs: [number, number], kU: number, mPx: number, pat: CanvasPattern, bmp: ImageBitmap, alpha: number): void {
+    const ctx = this.ctx;
+    const [, lx, ly, hdg, len, radius] = s;
+    const k = 1 / radius;
+    const phi0 = (hdg * Math.PI) / 180;
+    const sk0 = s[8] ?? 0, sk1 = s[9] ?? 0, texOff = s[10] ?? 0;
+    const rPx = (Math.abs(radius) + Math.max(Math.abs(xs[0]), Math.abs(xs[1]))) * mPx;
+    // strzałka cięciwy najwyżej 0,4 px i nie więcej niż 7,5° na kawałek
+    const step = Math.max(0.005, Math.min(Math.PI / 24, 2 * Math.acos(Math.max(-1, 1 - 0.4 / rPx))));
+    const n = Math.max(1, Math.ceil(Math.abs(len * k) / step));
+    type V = { t: [number, number]; q: [number, number] };
+    const vertex = (u: number, f: number): V => {
+      const sLen = sk0 * u + (len + sk1 * u - sk0 * u) * f;
+      const phi = phi0 + k * sLen;
+      const x = lx + (Math.cos(phi0) - Math.cos(phi)) / k + Math.cos(phi) * u;
+      const y = ly + (Math.sin(phi) - Math.sin(phi0)) / k - Math.sin(phi) * u;
+      return {
+        t: [(band.u0 + (u - xs[0]) / kU) * bmp.width, band.vs * (texOff + sLen) * bmp.height],
+        q: [left + x * mPx, top + (300 - y) * mPx],
+      };
+    };
+    // lekkie powiększenie domyka włosowate szczeliny; przy płynnej alfie dałoby ciemne szwy
+    const grow = alpha === 2 ? 0 : 0.6;
+    const triangle = (v: [V, V, V]): void => {
+      const m = triangleTransform([v[0].t, v[1].t, v[2].t], [v[0].q, v[1].q, v[2].q]);
+      if (!m) return;
+      const cx = (v[0].q[0] + v[1].q[0] + v[2].q[0]) / 3, cy = (v[0].q[1] + v[1].q[1] + v[2].q[1]) / 3;
+      ctx.beginPath();
+      for (const { q: [x, y] } of v) {
+        const d = Math.hypot(x - cx, y - cy) || 1;
+        ctx.lineTo(x + ((x - cx) / d) * grow, y + ((y - cy) / d) * grow);
+      }
+      pat.setTransform(m);
+      ctx.fillStyle = pat;
+      ctx.fill();
+    };
+    let a = vertex(xs[0], 0), b = vertex(xs[1], 0);
+    for (let i = 1; i <= n; i++) {
+      if (this.texBudget-- <= 0) return;
+      const c = vertex(xs[0], i / n), d = vertex(xs[1], i / n);
+      triangle([a, b, d]);
+      triangle([a, d, c]);
+      [a, b] = [c, d];
     }
   }
 
