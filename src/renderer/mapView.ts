@@ -547,22 +547,18 @@ export class MapGrid {
   private hover(e: PointerEvent): void {
     if (this.splineMode) {
       if (e.buttons !== 0) return;
-      const r = this.canvas.getBoundingClientRect();
-      this.opts.onSplineMove?.(this.splinePointer(e.clientX - r.left, e.clientY - r.top, e.shiftKey, e.ctrlKey));
+      this.opts.onSplineMove?.(this.splinePointer(...this.local(e), e.shiftKey, e.ctrlKey));
       return;
     }
     if (this.linkMode) {
       if (e.buttons !== 0) return;
-      const r = this.canvas.getBoundingClientRect();
-      const w = this.worldAt(e.clientX - r.left, e.clientY - r.top);
+      const w = this.worldAt(...this.local(e));
       this.opts.onLinkHover?.({ x: w.x, y: w.y, maxDistM: (12 * 300) / this.scale, ctrl: e.ctrlKey });
       return;
     }
     if (this.routeEditing) {
       if (e.buttons !== 0) return;
-      const r = this.canvas.getBoundingClientRect();
-      const px = e.clientX - r.left;
-      const py = e.clientY - r.top;
+      const [px, py] = this.local(e);
       const w = this.worldAt(px, py);
       this.opts.onRouteHover?.({ x: w.x, y: w.y, maxDistM: (10 * 300) / this.scale, overSegment: this.segmentAt(px, py) !== null });
       return;
@@ -574,7 +570,7 @@ export class MapGrid {
     const r = this.canvas.getBoundingClientRect();
     const px = e.clientX - r.left;
     const py = e.clientY - r.top;
-    const hit = this.stopAt(px, py);
+    const hit = this.stopAt(...this.local(e));
     this.tip.hidden = !hit;
     this.canvas.style.cursor = hit ? 'pointer' : '';
     if (!hit) return;
@@ -992,8 +988,8 @@ export class MapGrid {
   onStreetDrag: ((id: string, from: { x: number; y: number }) => void) | null = null;
   private dragStreet(e: PointerEvent): boolean {
     if (e.button !== 0 || !this.linkMode || !this.street) return false;
-    const c = this.canvas, r = c.getBoundingClientRect();
-    const px = e.clientX - r.left, py = e.clientY - r.top;
+    const c = this.canvas;
+    const [px, py] = this.local(e);
     const p = this.street.data.points.find((q) => Math.hypot(this.sx(q.x, c.clientWidth) - px, this.sy(q.y, c.clientHeight) - py) <= 9);
     if (!p) return false;
     const from = { x: p.x, y: p.y };
@@ -1002,7 +998,7 @@ export class MapGrid {
     const move = (ev: PointerEvent): void => {
       if (!moved && Math.hypot(ev.clientX - e.clientX, ev.clientY - e.clientY) < DRAG_THRESHOLD) return;
       moved = true;
-      const w = this.worldAt(ev.clientX - r.left, ev.clientY - r.top);
+      const w = this.worldAt(...this.local(ev));
       p.x = w.x;
       p.y = w.y;
       this.draw();
@@ -1222,6 +1218,7 @@ export class MapGrid {
     const maxY = Math.max(...ys);
     this.cx = (minX + maxX) / 2;
     this.cy = (minY + maxY) / 2;
+    this.angle = 0;
     const fit = Math.min(w / (maxX - minX + 3), hh / (maxY - minY + 3));
     this.scale = Math.max(MIN_SCALE, Math.min(120, fit));
     this.needFit = false;
@@ -1280,20 +1277,37 @@ export class MapGrid {
 
   // --- zdarzenia --------------------------------------------------------------
 
+  /** Obrót widoku (rad., zgodnie z zegarem) wokół środka płótna; „Wycentruj” zeruje. */
+  private angle = 0;
+
+  /** Obrót wektora ekranowego o `a`. */
+  private spin(x: number, y: number, a: number): [number, number] {
+    return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+  }
+
+  /** Pozycja kursora w układzie nieobróconej mapy — w nim liczą worldAt, sx i sy. */
+  private local(e: { clientX: number; clientY: number }): [number, number] {
+    const r = this.canvas.getBoundingClientRect();
+    const [x, y] = this.spin(e.clientX - r.left - r.width / 2, e.clientY - r.top - r.height / 2, -this.angle);
+    return [x + this.canvas.clientWidth / 2, y + this.canvas.clientHeight / 2];
+  }
+
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
-    const r = this.canvas.getBoundingClientRect();
-    const px = e.clientX - r.left;
-    const py = e.clientY - r.top;
-    const before = this.worldAt(px, py);
-    this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale * Math.exp(-e.deltaY * 0.0015)));
+    const before = this.worldAt(...this.local(e));
+    // z Shiftem część systemów podaje ruch kółka jako poziomy
+    if (e.shiftKey) this.angle = (this.angle + (e.deltaY || e.deltaX) * 0.0009) % (2 * Math.PI);
+    else this.scale = Math.max(MIN_SCALE, Math.min(MAX_SCALE, this.scale * Math.exp(-e.deltaY * 0.0015)));
+    // punkt pod kursorem zostaje w miejscu
+    const [px, py] = this.local(e);
     this.cx = before.x - (px - this.canvas.clientWidth / 2) / this.scale;
     this.cy = before.y + (py - this.canvas.clientHeight / 2) / this.scale;
     this.draw();
   }
 
   private onPointerDown(e: PointerEvent): void {
-    if (this.dragStreet(e)) return;
+    const rotating = e.ctrlKey; // Ctrl + przeciągnięcie w poziomie obraca; sam Ctrl+klik działa jak dotąd
+    if (!rotating && this.dragStreet(e)) return;
     if (e.button !== 0) return;
     const startX = e.clientX;
     const startY = e.clientY;
@@ -1306,8 +1320,12 @@ export class MapGrid {
     const move = (ev: PointerEvent): void => {
       if (!moved && Math.hypot(ev.clientX - startX, ev.clientY - startY) < DRAG_THRESHOLD) return;
       moved = true;
-      this.cx -= (ev.clientX - lastX) / this.scale;
-      this.cy += (ev.clientY - lastY) / this.scale;
+      if (rotating) this.angle = (this.angle + (ev.clientX - lastX) * 0.007) % (2 * Math.PI);
+      else {
+        const [dx, dy] = this.spin(ev.clientX - lastX, ev.clientY - lastY, -this.angle);
+        this.cx -= dx / this.scale;
+        this.cy += dy / this.scale;
+      }
       lastX = ev.clientX;
       lastY = ev.clientY;
       c.classList.add('dragging');
@@ -1319,10 +1337,9 @@ export class MapGrid {
       c.removeEventListener('pointercancel', up);
       c.classList.remove('dragging');
       if (!moved && ev.type === 'pointerup') {
-        const r = c.getBoundingClientRect();
         this.ctrl = ev.ctrlKey;
         this.shift = ev.shiftKey;
-        this.click(ev.clientX - r.left, ev.clientY - r.top);
+        this.click(...this.local(ev));
       }
     };
     c.addEventListener('pointermove', move);
@@ -1332,7 +1349,8 @@ export class MapGrid {
 
   private splinePointer(px: number, py: number, shift: boolean, ctrl: boolean): SplinePointer {
     const w = this.worldAt(px, py);
-    return { x: w.x, y: w.y, px, py, maxDistM: (12 * 300) / this.scale, shift, ctrl };
+    const [, dy] = this.spin(px - this.canvas.clientWidth / 2, py - this.canvas.clientHeight / 2, this.angle);
+    return { x: w.x, y: w.y, px, py: dy + this.canvas.clientHeight / 2, maxDistM: (12 * 300) / this.scale, shift, ctrl };
   }
 
   private click(px: number, py: number): void {
@@ -1771,8 +1789,8 @@ export class MapGrid {
   private paint(): void {
     const ctx = this.ctx;
     const c = this.canvas;
-    const w = c.clientWidth;
-    const hh = c.clientHeight;
+    let w = c.clientWidth;
+    let hh = c.clientHeight;
     if (w === 0 || hh === 0) return;
     const dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hh * dpr)) {
@@ -1787,6 +1805,14 @@ export class MapGrid {
     ctx.fillStyle = this.css('--map-bg', '#5d7fcb');
     ctx.fillRect(0, 0, w, hh);
     if (!this.data) return;
+    if (this.angle) {
+      // dalej rysujemy na kwadracie obejmującym rogi przy każdym kącie
+      const side = Math.ceil(Math.hypot(w, hh));
+      ctx.translate(w / 2, hh / 2);
+      ctx.rotate(this.angle);
+      ctx.translate(-side / 2, -side / 2);
+      w = hh = side;
+    }
 
     const fill = this.css('--map-tile', '#f4f2e6');
     const missingFill = this.css('--map-missing', '#ffd9d6');
