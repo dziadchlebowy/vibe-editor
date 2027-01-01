@@ -851,6 +851,8 @@ if (!app.requestSingleInstanceLock()) {
     }
   });
 
+  // rysowanie mapy na GPU także na kartach, które Chromium domyślnie pomija
+  for (const flag of ['ignore-gpu-blocklist', 'enable-gpu-rasterization', 'enable-zero-copy']) app.commandLine.appendSwitch(flag);
   void app.whenReady().then(() => {
     settings = loadSettings(settingsFile());
     runner = new ClaudeRunner({

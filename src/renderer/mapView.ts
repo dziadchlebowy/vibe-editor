@@ -47,6 +47,11 @@ function trianglePath(t: Float32Array): Path2D {
   return p;
 }
 
+/** Ile ms bez ruchu, zanim scena zostanie narysowana na ostro. */
+const IDLE_MS = 120;
+/** Zapas sceny ponad przekątną okna. */
+const SCENE_MARGIN = 1.25;
+
 export type GridMode = 'info' | 'select' | 'pin';
 
 export interface GridPin {
@@ -1017,8 +1022,8 @@ export class MapGrid {
   }
   private drawStreetGrid(w: number, hh: number): void {
     const s = this.street;
-    const ctx = this.canvas.getContext('2d');
-    if (!s || !ctx) return;
+    const ctx = this.ctx;
+    if (!s) return;
     const byId = new Map(s.data.points.map((p) => [p.id, p]));
     const label = (text: string, x: number, y: number): void => {
       ctx.strokeText(text, x, y);
@@ -1302,7 +1307,7 @@ export class MapGrid {
     const [px, py] = this.local(e);
     this.cx = before.x - (px - this.canvas.clientWidth / 2) / this.scale;
     this.cy = before.y + (py - this.canvas.clientHeight / 2) / this.scale;
-    this.draw();
+    this.move();
   }
 
   private onPointerDown(e: PointerEvent): void {
@@ -1329,7 +1334,7 @@ export class MapGrid {
       lastX = ev.clientX;
       lastY = ev.clientY;
       c.classList.add('dragging');
-      this.draw();
+      this.move();
     };
     const up = (ev: PointerEvent): void => {
       c.removeEventListener('pointermove', move);
@@ -1777,8 +1782,26 @@ export class MapGrid {
   }
 
   private frame = 0;
-  /** Najwyżej jedno rysowanie na klatkę, ile by nie przyszło zdarzeń myszy. */
+  private dirty = true;
+  private lastMove = 0;
+  private idle = 0;
+  /** Gotowa scena (północ u góry) i widok, dla którego ją narysowano; przy ruchu tylko ją przekształcamy na GPU. */
+  private scene = document.createElement('canvas');
+  private shot = { cx: 0, cy: 0, scale: 1, side: 0, ms: 0, at: 0 };
+
+  /** Zmieniła się zawartość mapy: scenę trzeba narysować od nowa. Najwyżej jedno rysowanie na klatkę. */
   private draw(): void {
+    this.dirty = true;
+    this.schedule();
+  }
+
+  /** Zmienił się tylko widok (przesunięcie, zoom, obrót). */
+  private move(): void {
+    this.lastMove = performance.now();
+    this.schedule();
+  }
+
+  private schedule(): void {
     if (this.frame) return;
     this.frame = requestAnimationFrame(() => {
       this.frame = 0;
@@ -1787,32 +1810,64 @@ export class MapGrid {
   }
 
   private paint(): void {
-    const ctx = this.ctx;
     const c = this.canvas;
-    let w = c.clientWidth;
-    let hh = c.clientHeight;
+    const w = c.clientWidth;
+    const hh = c.clientHeight;
     if (w === 0 || hh === 0) return;
     const dpr = window.devicePixelRatio || 1;
     if (c.width !== Math.round(w * dpr) || c.height !== Math.round(hh * dpr)) {
       c.width = Math.round(w * dpr);
       c.height = Math.round(hh * dpr);
+      this.dirty = true;
     }
     if (this.needFit) {
       this.fit(); // wywoła draw()
       return;
     }
+    const now = performance.now(), diag = Math.hypot(w, hh), v = this.shot;
+    const moving = now - this.lastMove < IDLE_MS;
+    // czy zapamiętana scena nadal zakrywa całe okno przy dowolnym kącie
+    const covered = v.side > 0 && (Math.hypot(this.cx - v.cx, this.cy - v.cy) + diag / 2 / this.scale) * v.scale <= v.side / 2;
+    // w ruchu dorysowujemy tylko, gdy widać brzeg sceny, i nie częściej, niż nadąża procesor
+    if (moving ? !covered && now - v.at > Math.max(IDLE_MS, v.ms * 4) : this.dirty || this.cx !== v.cx || this.cy !== v.cy || this.scale !== v.scale) {
+      this.render(Math.ceil(diag * SCENE_MARGIN), dpr);
+    }
+    const ctx = this.ctx, k = this.scale / this.shot.scale;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.fillStyle = this.css('--map-bg', '#5d7fcb');
+    ctx.fillRect(0, 0, w, hh);
+    ctx.translate(w / 2, hh / 2);
+    ctx.rotate(this.angle);
+    ctx.translate((this.shot.cx - this.cx) * this.scale, (this.cy - this.shot.cy) * this.scale);
+    ctx.scale(k, k);
+    ctx.drawImage(this.scene, -this.shot.side / 2, -this.shot.side / 2, this.shot.side, this.shot.side);
+    clearTimeout(this.idle);
+    if (moving) this.idle = window.setTimeout(() => this.schedule(), IDLE_MS);
+  }
+
+  /** Rysuje całą scenę do bufora o boku `side` (px CSS). */
+  private render(side: number, dpr: number): void {
+    const started = performance.now();
+    const px = Math.round(side * dpr);
+    if (this.scene.width !== px) this.scene.width = this.scene.height = px;
+    const screen = this.ctx;
+    this.ctx = this.scene.getContext('2d')!;
+    try {
+      this.paintScene(side, side, dpr);
+    } finally {
+      this.ctx = screen;
+    }
+    this.dirty = false;
+    const at = performance.now();
+    this.shot = { cx: this.cx, cy: this.cy, scale: this.scale, side, ms: at - started, at };
+  }
+
+  private paintScene(w: number, hh: number, dpr: number): void {
+    const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = this.css('--map-bg', '#5d7fcb');
     ctx.fillRect(0, 0, w, hh);
     if (!this.data) return;
-    if (this.angle) {
-      // dalej rysujemy na kwadracie obejmującym rogi przy każdym kącie
-      const side = Math.ceil(Math.hypot(w, hh));
-      ctx.translate(w / 2, hh / 2);
-      ctx.rotate(this.angle);
-      ctx.translate(-side / 2, -side / 2);
-      w = hh = side;
-    }
 
     const fill = this.css('--map-tile', '#f4f2e6');
     const missingFill = this.css('--map-missing', '#ffd9d6');
