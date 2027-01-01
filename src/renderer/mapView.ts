@@ -50,7 +50,10 @@ function trianglePath(t: Float32Array): Path2D {
 /** Ile ms bez ruchu, zanim scena zostanie narysowana na ostro. */
 const IDLE_MS = 120;
 /** Zapas sceny ponad przekątną okna. */
-const SCENE_MARGIN = 1.25;
+const SCENE_MARGIN = 1.6;
+const SCENE_MAX_PX = 4096;
+/** Ile ms na klatkę wolno poświęcić na rysowanie sceny w tle. */
+const SLICE_MS = 7;
 
 export type GridMode = 'info' | 'select' | 'pin';
 
@@ -1083,7 +1086,7 @@ export class MapGrid {
   }
 
   /** Rysuje tylko obiekty w kadrze; brakujące definicje dociąga porcjami. */
-  private drawScenery(w: number, hh: number): void {
+  private *drawScenery(w: number, hh: number): Generator<void, void> {
     if (!this.scenery.length || this.scale < SCENERY_MIN_SCALE) return;
     const ctx = this.ctx, k = this.scale / 300;
     const missing = new Set<string>();
@@ -1096,7 +1099,9 @@ export class MapGrid {
       else if (def && def.radius * k >= 1) shown.push({ o, x, y, def });
     }
     shown.sort((a, b) => a.def.top - b.def.top);
+    let done = 0;
     for (const { o, x, y, def } of shown) {
+      if (++done % 16 === 0) yield;
       ctx.save();
       ctx.translate(x, y);
       ctx.scale(k, -k);
@@ -1211,6 +1216,12 @@ export class MapGrid {
   }
 
   /** Dopasowuje widok do całej mapy i centruje go na jej środku (nie na punkcie 0, 0). */
+  /** Północ znów u góry, bez zmiany położenia i zbliżenia. */
+  resetRotation(): void {
+    this.angle = 0;
+    this.move();
+  }
+
   fit(): void {
     const w = this.canvas.clientWidth;
     const hh = this.canvas.clientHeight;
@@ -1628,7 +1639,7 @@ export class MapGrid {
 
   private bounds = new WeakMap<number[], [number, number, number, number]>();
 
-  private drawSplines(w: number, hh: number): void {
+  private *drawSplines(w: number, hh: number): Generator<void, void> {
     const data = this.splines;
     if (!data) return;
     const ctx = this.ctx;
@@ -1681,7 +1692,9 @@ export class MapGrid {
       band: SliBand | null;
     }
     const items: Item[] = [];
+    let done = 0;
     for (const { left, top, s } of this.layers.splines ? shown : []) {
+      if (++done % 200 === 0) yield;
       const road = data.roads[s[0]];
       if (!road) continue;
       if (this.maxWidth > 0 && road.b - road.a > this.maxWidth) continue;
@@ -1700,6 +1713,7 @@ export class MapGrid {
     // kolejność warstw: najniższe pierwsze, najwyższe (też pasy w obrębie profilu: krawężnik nad jezdnią) na wierzchu
     items.sort((p, q) => p.z - q.z);
     for (const { left, top, s, sli, band } of items) {
+      if (++done % 16 === 0) yield;
       const road = data.roads[s[0]];
       if (!road) continue;
       if (band) {
@@ -1748,6 +1762,7 @@ export class MapGrid {
         ctx.strokeStyle = pass === 0 ? '#ffffff' : '#ff1fd0';
         ctx.lineWidth = pass === 0 ? 3.4 : 1.6;
         for (const { left, top, s } of shown) {
+          if (++done % 32 === 0) yield;
           for (const [x] of data.roads[s[0]]?.t ?? []) {
             trace(left, top, s, x * (s[6] ? -1 : 1));
             ctx.stroke();
@@ -1760,6 +1775,7 @@ export class MapGrid {
           const [, lx, ly, hdg, len, radius] = s;
           const lenPx = len * mPx;
           if (lenPx < 28) continue;
+          if (++done % 32 === 0) yield;
           const k = radius !== 0 ? 1 / radius : 0;
           const phi0 = (hdg * Math.PI) / 180;
           const n = Math.max(1, Math.min(8, Math.floor(lenPx / 120)));
@@ -1787,7 +1803,10 @@ export class MapGrid {
   private idle = 0;
   /** Gotowa scena (północ u góry) i widok, dla którego ją narysowano; przy ruchu tylko ją przekształcamy na GPU. */
   private scene = document.createElement('canvas');
-  private shot = { cx: 0, cy: 0, scale: 1, side: 0, ms: 0, at: 0 };
+  private shot = { cx: 0, cy: 0, scale: 1, side: 0 };
+  private back = document.createElement('canvas');
+  /** Scena rysowana w tle po kawałku; `view` to widok z chwili jej rozpoczęcia. */
+  private job: { steps: Generator<void, void>; view: MapGrid['shot']; ctx: CanvasRenderingContext2D } | null = null;
 
   /** Zmieniła się zawartość mapy: scenę trzeba narysować od nowa. Najwyżej jedno rysowanie na klatkę. */
   private draw(): void {
@@ -1826,12 +1845,18 @@ export class MapGrid {
     }
     const now = performance.now(), diag = Math.hypot(w, hh), v = this.shot;
     const moving = now - this.lastMove < IDLE_MS;
-    // czy zapamiętana scena nadal zakrywa całe okno przy dowolnym kącie
-    const covered = v.side > 0 && (Math.hypot(this.cx - v.cx, this.cy - v.cy) + diag / 2 / this.scale) * v.scale <= v.side / 2;
-    // w ruchu dorysowujemy tylko, gdy widać brzeg sceny, i nie częściej, niż nadąża procesor
-    if (moving ? !covered && now - v.at > Math.max(IDLE_MS, v.ms * 4) : this.dirty || this.cx !== v.cx || this.cy !== v.cy || this.scale !== v.scale) {
-      this.render(Math.ceil(diag * SCENE_MARGIN), dpr);
+    const moved = this.cx !== v.cx || this.cy !== v.cy || this.scale !== v.scale;
+    if (this.dirty && !moving) {
+      // zmiana treści na nieruchomym widoku (np. przeciąganie punktu): od razu, w jednej klatce
+      this.start(Math.ceil(diag * SCENE_MARGIN), dpr);
+      this.step(Infinity);
+    } else if (!this.job) {
+      // ile zapasu wokół okna już zużyliśmy; nową scenę zaczynamy, zanim widać będzie brzeg
+      const used = (Math.hypot(this.cx - v.cx, this.cy - v.cy) + diag / 2 / this.scale) * v.scale - diag / 2;
+      const stale = !v.side || used > (v.side - diag) / 2 * 0.35 || this.scale > v.scale * 1.6 || this.scale < v.scale / 1.3;
+      if (this.dirty || (moving ? stale : moved)) this.start(Math.ceil(diag * SCENE_MARGIN), dpr);
     }
+    if (this.job) this.step(v.side ? SLICE_MS : Infinity);
     const ctx = this.ctx, k = this.scale / this.shot.scale;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = this.css('--map-bg', '#5d7fcb');
@@ -1842,27 +1867,43 @@ export class MapGrid {
     ctx.scale(k, k);
     ctx.drawImage(this.scene, -this.shot.side / 2, -this.shot.side / 2, this.shot.side, this.shot.side);
     clearTimeout(this.idle);
-    if (moving) this.idle = window.setTimeout(() => this.schedule(), IDLE_MS);
+    if (this.job) this.schedule();
+    else if (moving) this.idle = window.setTimeout(() => this.schedule(), IDLE_MS);
   }
 
-  /** Rysuje całą scenę do bufora o boku `side` (px CSS). */
-  private render(side: number, dpr: number): void {
-    const started = performance.now();
-    const px = Math.round(side * dpr);
-    if (this.scene.width !== px) this.scene.width = this.scene.height = px;
-    const screen = this.ctx;
-    this.ctx = this.scene.getContext('2d')!;
-    try {
-      this.paintScene(side, side, dpr);
-    } finally {
-      this.ctx = screen;
-    }
+  /** Zaczyna nową scenę o boku `side` (px CSS) w buforze w tle. */
+  private start(side: number, dpr: number): void {
+    // bok bufora najwyżej SCENE_MAX_PX: większy kosztuje za dużo pamięci karty
+    const ratio = Math.min(dpr, SCENE_MAX_PX / side), px = Math.round(side * ratio);
+    if (this.back.width !== px) this.back.width = this.back.height = px;
+    this.job = { steps: this.paintScene(side, side, ratio), view: { cx: this.cx, cy: this.cy, scale: this.scale, side }, ctx: this.back.getContext('2d')! };
     this.dirty = false;
-    const at = performance.now();
-    this.shot = { cx: this.cx, cy: this.cy, scale: this.scale, side, ms: at - started, at };
   }
 
-  private paintScene(w: number, hh: number, dpr: number): void {
+  /** Rysuje kolejne kawałki sceny przez `budget` ms; gotową podmienia z wyświetlaną. */
+  private step(budget: number): void {
+    const job = this.job!;
+    const until = performance.now() + budget;
+    const live = { cx: this.cx, cy: this.cy, scale: this.scale, ctx: this.ctx };
+    let done = false;
+    // na czas rysowania obowiązuje widok sceny, potem wraca bieżący (klikanie i kursor)
+    Object.assign(this, { cx: job.view.cx, cy: job.view.cy, scale: job.view.scale, ctx: job.ctx });
+    try {
+      do done = !!job.steps.next().done;
+      while (!done && performance.now() < until);
+    } catch (e) {
+      this.job = null;
+      throw e;
+    } finally {
+      Object.assign(this, live);
+    }
+    if (!done) return;
+    this.job = null;
+    this.shot = job.view;
+    [this.scene, this.back] = [this.back, this.scene];
+  }
+
+  private *paintScene(w: number, hh: number, dpr: number): Generator<void, void> {
     const ctx = this.ctx;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.fillStyle = this.css('--map-bg', '#5d7fcb');
@@ -1904,8 +1945,9 @@ export class MapGrid {
       }
     }
 
-    this.drawSplines(w, hh);
-    this.drawScenery(w, hh);
+    yield;
+    yield* this.drawSplines(w, hh);
+    yield* this.drawScenery(w, hh);
     this.drawObjPaths(w, hh);
     this.drawStops(w, hh);
     this.drawStreetGrid(w, hh);

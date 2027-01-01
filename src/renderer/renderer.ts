@@ -2273,6 +2273,7 @@ function mountMapTab(): void {
       h('div', { class: 'spacer' }),
       mapSummary,
       h('button', { class: 'btn', title: 'Pokaż całą mapę', onClick: () => mapGrid.fit() }, 'Wycentruj'),
+      h('button', { class: 'btn', title: 'Północ u góry (położenie i zoom bez zmian)', onClick: () => mapGrid.resetRotation() }, '⟲ Reset obrotu'),
       rescanBtn,
       h(
         'details',
