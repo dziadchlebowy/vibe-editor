@@ -1,0 +1,45 @@
+# Konfiguracja i folder roboczy
+
+[← README](../README.md)
+
+## Folder roboczy
+
+```
+<folder roboczy>/
+  <folder mapy>/      ← rozpoznawany po global.cfg zawierającym znaczniki [name], [friendlyname], [description]
+  _vibe/              ← tworzony przez VibeEditor: zadania (tasks.json), prompty (prompts/), assety
+```
+
+Folder bez takiego `global.cfg` nie może zostać wybrany jako roboczy. Znaczniki `[name]`, `[friendlyname]`, `[description]` mogą stać w dowolnym miejscu pliku i w dowolnej kolejności — liczy się to, co jest pod nimi. Tak samo w plikach `.map` i `.sco`: czytamy to, co leży pod znacznikami, bez względu na to, czym plik się zaczyna.
+
+## Pierwsze uruchomienie i Ustawienia
+
+Po zatwierdzeniu VibeEditor: zapisuje zmiany `name`/`friendlyname`/`description` do `global.cfg` (z zachowaniem kodowania, np. Windows-1250), podpina folder pod repo (`git init`, `origin`), tworzy gałąź `VibeEditor` (albo używa `main`, gdy zaznaczono „Pracuj na main”), commituje całość i pushuje.
+
+Folder roboczy jest **źródłem prawdy**: jeśli zdalna gałąź zawiera pliki, których nie ma lokalnie, nowy commit je usunie (historia zostaje).
+
+## Tło mapy (backgroundimage)
+
+Karta **Tło mapy** w Ustawieniach: wybór pliku (BMP, PNG, JPG; spoza folderu mapy jest kopiowany), szerokość i wysokość w metrach, przesunięcie od lewego dolnego rogu kafla 0,0 oraz włączanie tła. Podgląd: kółko przybliża, przeciąganie przesuwa, dwuklik pokazuje całość. „Zatwierdź” zapisuje blok `[backgroundimage]` w `global.cfg`.
+
+## Indeks mapy i assety
+
+Za każdym razem, gdy podłączany jest nowy folder roboczy (zmiana folderu, mapy lub folderu OMSI) — oraz przyciskiem „Przeskanuj mapę ponownie” w zakładce Mapa i trasy:
+
+1. z `global.cfg` czytana jest lista kafli (znaczniki `[map]`: koordynaty x, y + plik `.map`),
+2. każdy plik `.map` jest skanowany strumieniowo; ze znaczników `[spline]`, `[spline_h]`, `[object]`, `[splineAttachement]`, `[attachObj]` zbierana jest ścieżka stojąca **dwie linijki niżej** (unikatowe, osobno dla kafla i dla całej mapy),
+3. wszystkie pliki z tego rejestru są kopiowane z folderu OMSI do `_vibe/assets/` z zachowaniem ścieżek (`<OMSI>/Splines/x.sli` → `_vibe/assets/Splines/x.sli`); same pliki nie są czytane,
+4. wynik zapisywany jest w `_vibe/map-index.json` (kafle, ich assety, lista brakujących w OMSI).
+
+`_vibe/assets/` jest wyłączone z repo lokalnie (`.git/info/exclude`) — to kopie plików gry (rozmiar, cudze prawa); `map-index.json` do repo trafia.
+
+Do promptu dla Claude dopisywana jest krótka notka, że dokładne dane o splinach i obiektach są w `_vibe/assets/` (Claude szuka w nich Globem/Grepem zamiast dostawać je w prompcie).
+
+## Tryb Claude
+
+Dwa radio buttony:
+
+- **Claude Code** — jak dotąd: VibeEditor uruchamia `claude -p` w folderze roboczym (opcjonalna ścieżka do `claude`, przyciski „Sprawdź Claude” i „Zaloguj w Claude…”).
+- **Claude Free** — pole na link czatu (`https://claude.ai/chat/ID`). Po „Uruchom” prompt trafia do schowka, aplikacja otwiera ten czat w aplikacji Claude (`claude://claude.ai/chat/ID`), czeka na okno i wkleja prompt (Ctrl+V); Ty zatwierdzasz Enterem — albo robi to sama, gdy zaznaczysz „Wyślij automatycznie (Enter po wklejeniu)”. Automatyczne wklejanie działa tylko w Windows. Aplikacja nie widzi, kiedy Claude skończy, więc zadania trafiają do Archiwum od razu po wklejeniu.
+
+Pinezka jest zapisana w jednostkach kafli (środek kafla (x, y) to dokładnie (x, y), oś Y rośnie na północ); w prompcie przeliczana jest na przesunięcie od środka kafla w metrach przy założeniu kafla 300×300 m.
