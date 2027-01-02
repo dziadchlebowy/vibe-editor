@@ -505,7 +505,15 @@ function registerIpc(): void {
     try {
       const before = loadVibeGrid(dir), arcs = readArcs(dir);
       const warp = gridWarp(before, data, radius, arcs);
-      const r = await rotateArea(dir, { poly: [], angle: 0, dx: 0, dy: 0, dryRun, addTiles: true }, undefined, warp);
+      const readSli = (rel: string): string | null => {
+        const parts = rel.split(/[\\/]/).filter((p) => p && p !== '..');
+        for (const root of [assetsDir(settings.workDir), settings.omsiDir].filter(Boolean)) {
+          const full = path.join(root, ...parts);
+          if (fs.existsSync(full)) return decodeCfg(fs.readFileSync(full)).text;
+        }
+        return null;
+      };
+      const r = await rotateArea(dir, { poly: [], angle: 0, dx: 0, dy: 0, dryRun, addTiles: true }, undefined, warp, readSli);
       if (r.ok) r.warnings.unshift(...sectionReport(before, data, arcs, radius));
       if (r.ok && !dryRun) {
         // stara siatka trafia do tej samej kopii co kafle

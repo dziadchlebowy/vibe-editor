@@ -59,10 +59,14 @@ test('siatka: sąsiednie spliny zostają połączone, daleki obiekt stoi', async
   assert.equal(r.objects, 0);
   const out = fs.readFileSync(path.join(dir, 'tile_0_0.map'), 'utf8').split('\r\n');
   const arcs = out.flatMap((l, i) => (l === '[spline]' ? [{ x: +out[i + 6], y: +out[i + 8], heading: +out[i + 9], length: +out[i + 10], radius: +out[i + 11] }] : []));
-  const end = arcEnd(arcs[0]);
-  near(end.x, arcs[1].x);
-  near(end.y, arcs[1].y);
-  near(arcs[1].y, 120);
+  // spliny mogą być podzielone: każdy kawałek zaczyna się tam, gdzie kończy poprzedni, bez załamania
+  for (let i = 1; i < arcs.length; i++) {
+    const end = arcEnd(arcs[i - 1]);
+    near(end.x, arcs[i].x);
+    near(end.y, arcs[i].y);
+    near(((end.heading - arcs[i].heading + 540) % 360) - 180, 0, 0.3);
+  }
+  assert.ok(arcs.some((a) => Math.hypot(a.x - 100, a.y - 120) < 0.05));
   fs.rmSync(dir, { recursive: true });
 });
 

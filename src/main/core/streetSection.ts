@@ -38,87 +38,112 @@ export function streetSegments(data: VibeGridData): { line: number; i: number; a
 const MAX_GAP = 10;
 
 /**
+ * Gładka oś ulicy (Catmull-Rom przez punkty siatki): kierunek jest ciągły także w punktach, więc przebudowana
+ * według niej geometria nie dostaje załamań.
+ */
+export function axisCurve(points: V[]) {
+  const dir = (i: number): V => {
+    const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)];
+    const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+    return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
+  };
+  const chords = points.slice(1).map((p, i) => Math.hypot(p[0] - points[i][0], p[1] - points[i][1]));
+  /** Punkt i jednostkowa styczna odcinka `i` przy parametrze t ∈ [0, 1]. */
+  const at = (i: number, t: number): { x: number; y: number; tx: number; ty: number } => {
+    const p = points[i], q = points[i + 1], m = dir(i), n = dir(i + 1), c = chords[i];
+    const t2 = t * t, t3 = t2 * t;
+    const h = [2 * t3 - 3 * t2 + 1, t3 - 2 * t2 + t, -2 * t3 + 3 * t2, t3 - t2];
+    const g = [6 * t2 - 6 * t, 3 * t2 - 4 * t + 1, -6 * t2 + 6 * t, 3 * t2 - 2 * t];
+    const mix = (w: number[], k: 0 | 1) => w[0] * p[k] + w[1] * c * m[k] + w[2] * q[k] + w[3] * c * n[k];
+    const vx = mix(g, 0), vy = mix(g, 1), l = Math.hypot(vx, vy) || 1;
+    return { x: mix(h, 0), y: mix(h, 1), tx: vx / l, ty: vy / l };
+  };
+  const samples = chords.flatMap((_c, i) => Array.from({ length: 17 }, (_v, k) => ({ i, t: k / 16, ...at(i, k / 16) })));
+  /** Najbliższy punkt osi. */
+  const project = (x: number, y: number) => {
+    let best = samples[0], bd = Infinity;
+    for (const q of samples) {
+      const d = (x - q.x) ** 2 + (y - q.y) ** 2;
+      if (d < bd) (bd = d, (best = q));
+    }
+    const { i } = best;
+    let lo = Math.max(0, best.t - 1 / 16), hi = Math.min(1, best.t + 1 / 16);
+    for (let k = 0; k < 30; k++) {
+      const mid = (lo + hi) / 2, q = at(i, mid);
+      if ((x - q.x) * q.tx + (y - q.y) * q.ty > 0) lo = mid;
+      else hi = mid;
+    }
+    const t = (lo + hi) / 2, q = at(i, t);
+    const u = (x - q.x) * q.ty - (y - q.y) * q.tx; // odległość od osi ze znakiem (w prawo +)
+    const beyond = (x - q.x) * q.tx + (y - q.y) * q.ty;
+    const over = (i === 0 && t < 1e-6) || (i === chords.length - 1 && t > 1 - 1e-6) ? Math.abs(beyond) : 0;
+    return { i, t, u, over, d: Math.hypot(x - q.x, y - q.y), tx: q.tx, ty: q.ty };
+  };
+  return { at, project };
+}
+
+const pointsOf = (data: VibeGridData) => new Map(data.points.map((p) => [p.id, [metres(p.x), metres(p.y)] as V]));
+
+/**
  * Dla każdego odcinka (w kolejności streetSegments): ile splinów biegnie wzdłuż niego i do jakiej odległości od osi
  * sięga ciągły przekrój, rosnący od osi na zewnątrz. width 0 = brak splinów przy osi.
  */
 export function findSections(data: VibeGridData, arcs: PlannedArc[]): { width: number; splines: number }[] {
-  const pts = new Map(data.points.map((p) => [p.id, [metres(p.x), metres(p.y)] as V]));
+  const pts = pointsOf(data);
   const mids = arcs.map((a) => arcEnd({ ...a, length: a.length / 2 }));
-  return streetSegments(data).map(({ a, b }) => {
-    const p = pts.get(a), q = pts.get(b);
-    const len = p && q ? Math.hypot(q[0] - p[0], q[1] - p[1]) : 0;
-    if (!p || !q || !len) return { width: 0, splines: 0 };
-    const dx = (q[0] - p[0]) / len, dy = (q[1] - p[1]) / len, hdg = deg(Math.atan2(dx, dy));
-    const offsets: number[] = [];
+  return data.lines.flatMap((l) => {
+    const points = l.points.map((id) => pts.get(id)).filter((p): p is V => !!p);
+    if (points.length < 2) return [];
+    const curve = axisCurve(points);
+    const offsets: number[][] = points.slice(1).map(() => []);
     for (const m of mids) {
-      const s = (m.x - p[0]) * dx + (m.y - p[1]) * dy, u = Math.abs((m.x - p[0]) * dy - (m.y - p[1]) * dx);
+      const p = curve.project(m.x, m.y);
+      const hdg = deg(Math.atan2(p.tx, p.ty));
       // równoległe w obie strony (jezdnie przeciwne mają azymut o 180° inny)
-      if (s >= 0 && s <= len && u <= 40 && Math.min(angDiff(m.heading, hdg), angDiff(m.heading, hdg + 180)) < 20) offsets.push(u);
+      if (!p.over && Math.abs(p.u) <= 40 && Math.min(angDiff(m.heading, hdg), angDiff(m.heading, hdg + 180)) < 20) offsets[p.i].push(Math.abs(p.u));
     }
-    let width = 0, splines = 0;
-    for (const u of offsets.sort((i, j) => i - j)) {
-      if (u - width > MAX_GAP) break;
-      width = u;
-      splines++;
-    }
-    return { width: splines ? width + 3 : 0, splines };
-  });
-}
-
-/** Wektory poprzeczne w punktach ulicy (dwusieczne załamań): przekrój o stałej szerokości nie rwie się na zakrętach. */
-function miters(points: (V | undefined)[]): (V | undefined)[] {
-  const normal = (i: number): V | undefined => {
-    const a = points[i], b = points[i + 1];
-    const len = a && b ? Math.hypot(b[0] - a[0], b[1] - a[1]) : 0;
-    return a && b && len ? [(b[1] - a[1]) / len, -(b[0] - a[0]) / len] : undefined;
-  };
-  return points.map((_p, i) => {
-    const m = normal(i - 1), n = normal(i);
-    if (!m || !n) return m ?? n;
-    const c = 1 + m[0] * n[0] + m[1] * n[1];
-    return c < 0.5 ? n : [(m[0] + n[0]) / c, (m[1] + n[1]) / c];
+    return offsets.map((list) => {
+      let width = 0, splines = 0;
+      for (const u of list.sort((i, j) => i - j)) {
+        if (u - width > MAX_GAP) break;
+        width = u;
+        splines++;
+      }
+      return { width: splines ? width + 3 : 0, splines };
+    });
   });
 }
 
 export interface SectionFrame {
-  /** Przesunięcie punktu wynikające z przebudowy pasa, odległość od osi i o ile metrów punkt wystaje za końce odcinka. */
-  at(x: number, y: number): { dx: number; dy: number; d: number; over: number };
+  /** Przesunięcie punktu wynikające z przebudowy pasa, odległość od osi, o ile wystaje za końce ulicy i szerokość pasa obok. */
+  at(x: number, y: number): { dx: number; dy: number; d: number; over: number; width: number };
 }
 
-/** Układy odcinków ulic w kolejności streetSegments (null = odcinek zdegenerowany). */
-export function sectionFrames(before: VibeGridData, after: VibeGridData): (SectionFrame | null)[] {
-  const old = new Map(before.points.map((p) => [p.id, p]));
-  const next = new Map(after.points.map((p) => [p.id, [metres(p.x), metres(p.y)] as V]));
-  const prev = new Map(after.points.map((p) => { const o = old.get(p.id) ?? p; return [p.id, [metres(o.x), metres(o.y)] as V]; }));
-  const lines = after.lines.map((l) => {
-    const a = l.points.map((id) => prev.get(id)), b = l.points.map((id) => next.get(id));
-    return { a, b, ma: miters(a), mb: miters(b) };
-  });
-  return streetSegments(after).map(({ line, i }) => {
-    const l = lines[line];
-    const A = l.a[i], B = l.a[i + 1], C = l.b[i], D = l.b[i + 1];
-    const m = l.ma[i], n = l.ma[i + 1], mc = l.mb[i], nc = l.mb[i + 1];
-    if (!A || !B || !C || !D || !m || !n || !mc || !nc) return null;
-    const len = Math.hypot(B[0] - A[0], B[1] - A[1]);
-    if (!len) return null;
-    const ex = (B[0] - A[0]) / len, ey = (B[1] - A[1]) / len;
-    return {
-      at(x, y) {
-        const u = (x - A[0]) * ey - (y - A[1]) * ex; // odległość od osi ze znakiem, zachowywana po przebudowie
-        const along = (x - A[0]) * ex + (y - A[1]) * ey;
-        const skew = len + u * (ex * (n[0] - m[0]) + ey * (n[1] - m[1]));
-        const raw = skew > len * 0.1 ? (along - u * (ex * m[0] + ey * m[1])) / skew : along / len;
-        const t = Math.max(0, Math.min(1, raw));
-        const point = (p: V, q: V, mp: V, mq: V, k: 0 | 1) => p[k] + (q[k] - p[k]) * t + u * (mp[k] + (mq[k] - mp[k]) * t);
-        const s = Math.max(0, Math.min(len, along));
+/** Układy ulic siatki; `widths` w kolejności streetSegments (0 = pas nierozpoznany). */
+export function sectionFrames(before: VibeGridData, after: VibeGridData, widths: number[]): SectionFrame[] {
+  const next = pointsOf(after);
+  const prev = new Map([...next, ...pointsOf(before)]);
+  let n = 0;
+  return after.lines.flatMap((l) => {
+    const ids = l.points.filter((id) => next.has(id));
+    if (ids.length < 2) return [];
+    const own = widths.slice(n, (n += ids.length - 1));
+    if (!own.some((w) => w > 0)) return [];
+    // szerokość w punktach (szerszy z sąsiednich odcinków), żeby pas zmieniał się płynnie
+    const node = ids.map((_id, i) => Math.max(own[i - 1] ?? 0, own[i] ?? 0));
+    const a = axisCurve(ids.map((id) => prev.get(id)!)), b = axisCurve(ids.map((id) => next.get(id)!));
+    return [{
+      at(x: number, y: number) {
+        const p = a.project(x, y), q = a.at(p.i, p.t), r = b.at(p.i, p.t);
         return {
-          dx: point(C, D, mc, nc, 0) - point(A, B, m, n, 0),
-          dy: point(C, D, mc, nc, 1) - point(A, B, m, n, 1),
-          d: Math.hypot(x - A[0] - ex * s, y - A[1] - ey * s),
-          over: Math.abs(raw - t) * len,
+          dx: r.x - q.x + p.u * (r.ty - q.ty),
+          dy: r.y - q.y - p.u * (r.tx - q.tx),
+          d: p.d,
+          over: p.over,
+          width: node[p.i] + (node[p.i + 1] - node[p.i]) * p.t,
         };
       },
-    };
+    }];
   });
 }
 

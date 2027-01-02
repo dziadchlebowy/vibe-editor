@@ -60,23 +60,18 @@ export function gridWarp(before: VibeGridData, after: VibeGridData, radius: numb
     return strength ? [x + (strength * dx) / sum, y + (strength * dy) / sum] : [x, y];
   };
 
-  const frames = sectionFrames(before, after);
   // pas najwyżej 0,8 zasięgu, żeby zostało miejsce na płynne przejście
-  const strips = findSections(before, arcs).flatMap((sec, i) => {
-    const frame = frames[i];
-    return frame && sec.width ? [{ frame, width: Math.min(sec.width, radius * 0.8) }] : [];
-  });
+  const strips = sectionFrames(before, after, findSections(before, arcs).map((sec) => Math.min(sec.width, radius * 0.8)));
   if (!strips.length) return field;
 
   return (x, y) => {
     let cover = 0, sum = 0, dx = 0, dy = 0;
-    for (const { frame, width } of strips) {
+    for (const frame of strips) {
       const p = frame.at(x, y);
-      if (p.d >= radius) continue;
-      const k = Math.max(0, Math.min(1, (p.d - width) / (radius - width)));
-      const c = 1 - k * k * (3 - 2 * k);
-      // na załamaniu rządzi odcinek, w którego zakresie leży punkt
-      const weight = (c * Math.max(1e-6, 1 - p.over / 3) ** 4) / (p.d * p.d + 1);
+      if (p.d >= radius || p.width <= 0) continue;
+      const k = Math.max(0, Math.min(1, (p.d - p.width) / (radius - p.width)));
+      const c = (1 - k * k * (3 - 2 * k)) * Math.max(0, 1 - p.over / radius) ** 2;
+      const weight = c / (p.d * p.d + 1);
       cover = Math.max(cover, c);
       sum += weight;
       dx += weight * p.dx;

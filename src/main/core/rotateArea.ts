@@ -6,7 +6,9 @@ import { rotateRasters } from './rotateRasters.ts';
 import { arcEnd, rad } from '../../shared/arcs.ts';
 import { warpArc, warpTurn, type Warp } from './gridWarp.ts';
 import { maxId } from './pathLink.ts';
-import { readTiles } from './tripRoute.ts';
+import { findTrackFile } from './timetable.ts';
+import { readTiles, sliHasVehiclePath } from './tripRoute.ts';
+import { fitSpline, pieceRecords, profileEdges, splitAttachment, splitStations, splitTrack, type SplitSpline } from './splineSplit.ts';
 
 /** poly w jednostkach kafli (jak na mapie); angle w stopniach przeciwnie do zegara; dx, dy w metrach. */
 export interface RotateReq { poly: [number, number][]; angle: number; dx: number; dy: number; dryRun: boolean; addTiles?: boolean; connect?: boolean }
@@ -25,7 +27,7 @@ const set = (d: Doc, lines: string[], i: number, v: string) => {
 };
 const num = (v: number) => String(Math.round(v * 1e6) / 1e6);
 
-export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (label: string, percent: number) => void = () => {}, warp?: Warp): Promise<RotateReport> {
+export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (label: string, percent: number) => void = () => {}, warp?: Warp, readSli: (rel: string) => string | null = () => null): Promise<RotateReport> {
   /** Zgłasza postęp i oddaje pętlę zdarzeń, żeby okno nie zamarzało. */
   const step = async (from: number, to: number, label: string, part: number) => {
     onProgress(label, Math.round(from + (to - from) * part));
@@ -117,6 +119,40 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     }));
   }
 
+  // podział splinów (tylko przy siatce ulic)
+  const nextAt = cfg.lines.findIndex((l) => l.trim().toLowerCase() === '[nextidcode]');
+  let nextId = warp ? Math.max(maxId(mapDir, tiles) + 1, nextAt < 0 ? 0 : Number(cfg.lines[nextAt + 1]) || 0) : 0;
+  const sliMemo = new Map<string, string | null>();
+  const sli = (rel: string) => {
+    if (!sliMemo.has(rel)) sliMemo.set(rel, readSli(rel));
+    return sliMemo.get(rel)!;
+  };
+  /** Rekord → kolejne kawałki (bez pierwszego, który zostaje w rekordzie). */
+  const extraPieces = new Map<Rec, string[][]>();
+  const split = new Map<string, SplitSpline>();
+  const ends = new Map<Rec, [number, number][]>();
+  let keptWhole = 0;
+  // bez pliku .sli nie wiemy, czy spline ma ścieżkę, więc nie da się przeliczyć numerów w trasach
+  const known = all.map((recs) => recs.every((r) => r.index < 0 || sli(r.lines[2]?.trim()) !== null));
+  const hasRoutes = fs.existsSync(path.join(mapDir, 'TTData'));
+  const divide = (d: Doc, r: Rec, ox: number, oy: number): number | null => {
+    if (!warp || (hasRoutes && !known[r.tile])) return null;
+    const v = (i: number) => Number(r.lines[i]);
+    const text = sli(r.lines[2].trim()), mirror = r.lines.some((l) => l.trim() === 'mirror');
+    const pieces = fitSpline({ x: ox, y: oy, heading: v(9), length: v(10), radius: v(11) }, warp, profileEdges(text, mirror));
+    if (!pieces.length) return null;
+    const to = tileAt(pieces[0].x, pieces[0].y);
+    if (to < 0 || (hasRoutes && known[to] === false)) return null;
+    const id = r.lines[3].trim();
+    const ids = pieces.map((_p, i) => (i ? String(nextId++) : id));
+    const [first, ...rest] = pieceRecords(r.lines, pieces, ids, tiles[to], num);
+    if (first.some((l, i) => l !== r.lines[i])) d.changed = true;
+    split.set(id, { ids, pieces, prev: r.lines[4].trim(), next: r.lines[5].trim(), mirror, sli: text });
+    r.lines = first;
+    if (rest.length) (extraPieces.set(r, rest), (d.changed = true));
+    return to;
+  };
+
   const target = new Map<Rec, number>();
   const byId = new Map<string, Rec>(), splineAt = new Map<string, Rec>();
   for (const recs of all) for (const r of recs) {
@@ -131,12 +167,19 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
       const pts: [number, number][] = [[px, py]];
       if (isSpline) {
         const arc = { x: px, y: py, heading: Number(r.lines[hi]), length: Number(r.lines[10]), radius: Number(r.lines[11]) };
-        for (const f of [0.5, 1]) { const q = arcEnd({ ...arc, length: arc.length * f }); pts.push([q.x, q.y]); }
+        const n = Math.max(2, Math.ceil(arc.length / 8));
+        for (let i = 1; i <= n; i++) { const q = arcEnd({ ...arc, length: (arc.length * i) / n }); pts.push([q.x, q.y]); }
+        ends.set(r, [[px, py], pts.at(-1)!]);
       }
       r.inside = pts.some(([x, y]) => { const q = warp(x, y); return Math.hypot(q[0] - x, q[1] - y) > 0.01; });
     } else r.inside = inside(px, py);
     if (!r.inside) continue;
-    target.set(r, place(d, r, xi, yi, hi));
+    let to = isSpline ? divide(d, r, px, py) : null;
+    if (to === null) {
+      if (warp && isSpline) keptWhole++;
+      to = place(d, r, xi, yi, hi);
+    }
+    target.set(r, to);
     if (isSpline) rep.splines++;
     else rep.objects++;
   }
@@ -190,6 +233,57 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     }
   }
   let connected = 0;
+  const pieceParent = new Map<Rec, string>();
+  if (split.size) {
+    for (const [r, rest] of extraPieces) {
+      const to = target.get(r)!;
+      const more: Rec[] = rest.map((lines) => ({ type: r.type, lines, tile: to, inside: true, index: 0 }));
+      out[to].splice(out[to].indexOf(r) + 1, 0, ...more);
+      docs[to]!.changed = true;
+    }
+    // doczepione obiekty idą na te kawałki, na których stoją
+    for (const recs of out) for (const r of [...recs]) {
+      if (r.type !== 'splineattachement') continue;
+      const parent = splineAt.get(`${r.tile}:${Number(r.lines[4])}`);
+      const s = parent && split.get(parent.lines[3].trim());
+      if (!parent || !s || s.ids.length < 2) continue;
+      const parts = splitAttachment(r.lines, s.pieces, () => String(nextId++), num);
+      const to = target.get(parent)!;
+      const home = out[to].indexOf(parent);
+      const list = out[target.get(r) ?? r.tile];
+      list.splice(list.indexOf(r), 1);
+      for (const part of parts) {
+        const copy: Rec = { ...r, lines: part.lines, tile: to };
+        pieceParent.set(copy, s.ids[part.piece]);
+        out[to].splice(home + s.ids.length, 0, copy);
+      }
+      docs[to]!.changed = true;
+    }
+    // połączenia sąsiadów: kto dotykał końca dzielonego splinu, wskazuje teraz ostatni kawałek
+    const endsById = new Map([...ends].map(([r, e]) => [(split.get(r.lines[3].trim())?.ids[0]) ?? r.lines[3].trim(), e]));
+    const owner = new Map([...split].flatMap(([id, s]) => s.ids.map((p) => [p, id])));
+    for (const [ti, recs] of out.entries()) for (const r of recs) {
+      if (r.index < 0) continue;
+      const own = owner.get(r.lines[3].trim()) ?? r.lines[3].trim();
+      for (const [field, end] of [[4, 0], [5, 1]]) {
+        const ref = r.lines[field]?.trim(), t = split.get(ref);
+        const at = endsById.get(own)?.[end] ?? null, te = endsById.get(ref);
+        if (!t || ref === own || !te) continue;
+        // sąsiad poza deformacją nie ma zapisanych końców — liczymy je z jego rekordu
+        const here = at ?? (() => {
+          const v = (i: number) => Number(r.lines[i]), start = { x: tiles[ti].x * 300 + v(6), y: tiles[ti].y * 300 + v(8), heading: v(9), length: v(10), radius: v(11) };
+          const p = end ? arcEnd(start) : start;
+          return [p.x, p.y];
+        })();
+        const dist = (p: number[]) => Math.hypot(p[0] - here[0], p[1] - here[1]);
+        if (dist(te[1]) < dist(te[0])) set(docs[ti]!, r.lines, field, t.ids.at(-1)!);
+      }
+    }
+    if (nextAt >= 0) set(cfg, cfg.lines, nextAt + 1, String(nextId));
+    const pieces = [...split.values()].filter((s) => s.ids.length > 1);
+    if (pieces.length) rep.warnings.push(`Dla płynnych łuków podzielono ${pieces.length} splinów na ${pieces.reduce((n, s) => n + s.ids.length, 0)} kawałków.`);
+  }
+  if (keptWhole) rep.warnings.push(`${keptWhole} splinów zostało w całości (brak pliku .sli) — sprawdź ich styki.`);
   if (req.connect) {
     await step(85, 90, 'Łączenie jezdni', 0);
     const res = connectSeams({ tiles, docs, out, target, splines: [...splineAt.values()], byId, tileAt, cfg, nextId: maxId(mapDir, tiles.filter((t) => !added.some((n) => n.file === t.file))) + 1 });
@@ -201,6 +295,12 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
   for (const recs of out) recs.filter((r) => r.index >= 0).forEach((r, i) => newIndex.set(r, i));
   for (const recs of out) for (const r of recs) {
     if (r.type !== 'splineattachement') continue;
+    const copyOf = pieceParent.get(r);
+    if (copyOf) {
+      const at = recs.filter((x) => x.index >= 0).findIndex((x) => x.lines[3].trim() === copyOf);
+      set(docs[recs === out[r.tile] ? r.tile : out.indexOf(recs)]!, r.lines, 4, String(at));
+      continue;
+    }
     const s = splineAt.get(`${r.tile}:${Number(r.lines[4])}`);
     if (s) set(docs[target.get(r) ?? r.tile]!, r.lines, 4, String(newIndex.get(s)));
   }
@@ -229,6 +329,35 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     retile(d, '[stnlink_entry]', 1, 3);
     retile(d, '[station]', 1, 4);
     extra.push(d);
+  }
+  if (split.size) {
+    // numer splinu na kaflu: pozycja wśród splinów ze ścieżką dla pojazdów
+    const drive = new Map<string, boolean>();
+    const number = new Map<string, number>();
+    out.forEach((recs, ti) => {
+      if (!docs[ti]?.changed || !known[ti]) return;
+      let n = 0;
+      for (const r of recs) {
+        if (r.index < 0) continue;
+        const rel = r.lines[2].trim();
+        if (!drive.has(rel)) drive.set(rel, sliHasVehiclePath(sli(rel)));
+        if (drive.get(rel)) number.set(r.lines[3].trim(), n++);
+      }
+    });
+    const rel = (d: Doc) => path.relative(mapDir, d.full).split(path.sep).join('/');
+    const tracks = extra.filter((d) => /\.ttr$/i.test(d.full));
+    const maps = new Map<string, ReturnType<typeof splitTrack>>();
+    for (const d of tracks) {
+      const res = splitTrack(d.lines, split, (id) => number.get(id) ?? null);
+      maps.set(rel(d), res);
+      if (res.lines.join('\n') !== d.lines.join('\n')) (d.lines = res.lines, (d.changed = true));
+    }
+    for (const d of extra.filter((x) => /\.ttp$/i.test(x.full))) {
+      const at = d.lines.findIndex((l) => l.trim().toLowerCase() === '[trip]');
+      const track = findTrackFile([...maps.keys()], rel(d), at < 0 ? '' : d.lines[at + 1]);
+      const res = track ? maps.get(track) : undefined;
+      if (res?.map.length && splitStations(d.lines, res.map, res.oldLengths)) d.changed = true;
+    }
   }
   const ep = cfg.lines.findIndex((l) => l.trim().toLowerCase() === '[entrypoints]');
   for (let k = 0, i = ep + 2; ep >= 0 && k < Number(cfg.lines[ep + 1]); k++, i += 12) {
