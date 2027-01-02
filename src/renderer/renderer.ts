@@ -2794,6 +2794,10 @@ async function init(): Promise<void> {
   ve.onOpenSettings(() => void openSettings(false));
   ve.onMapChanged(() => void refreshMap());
 
+  // menu przed wczytywaniem danych: duża mapa ładuje się długo, a „Plik” ma działać od razu (i także po błędzie wczytania)
+  const project = await ve.projectState();
+  fileMenu($('file-btn'), $('file-menu'), project.recent, () => void openSettings(false), () => void exportToOmsi());
+
   consoleLines = await ve.getConsoleHistory();
   fillConsole();
   run = await ve.getRunState();
@@ -2801,8 +2805,6 @@ async function init(): Promise<void> {
   await refreshMap();
   updateStatusBar();
 
-  const project = await ve.projectState();
-  fileMenu($('file-btn'), $('file-menu'), project.recent, () => void openSettings(false), () => void exportToOmsi());
   if (!project.open) return showWelcome(project.recent);
   const settings = await ve.getSettings();
   if (!settings.configured) await openSettings(true);
