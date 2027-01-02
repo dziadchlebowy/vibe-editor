@@ -61,7 +61,7 @@ export function gridWarp(before: VibeGridData, after: VibeGridData, radius: numb
   };
 
   // pas najwyżej 0,8 zasięgu, żeby zostało miejsce na płynne przejście
-  const strips = sectionFrames(before, after, findSections(before, arcs).map((sec) => Math.min(sec.width, radius * 0.8)));
+  const strips = sectionFrames(before, after, findSections(before, arcs).map((sec) => Math.min(sec.width, radius * 0.8)), arcs);
   if (!strips.length) return field;
 
   return (x, y) => {

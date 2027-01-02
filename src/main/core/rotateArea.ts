@@ -8,7 +8,7 @@ import { warpArc, warpTurn, type Warp } from './gridWarp.ts';
 import { maxId } from './pathLink.ts';
 import { findTrackFile } from './timetable.ts';
 import { readTiles, sliHasVehiclePath } from './tripRoute.ts';
-import { fitSpline, pieceRecords, profileEdges, splitAttachment, splitStations, splitTrack, type SplitSpline } from './splineSplit.ts';
+import { fitSpline, isCurb, matchSkew, pieceRecords, profileEdges, splitAttachment, splitStations, splitTrack, type SplitSpline } from './splineSplit.ts';
 
 /** poly w jednostkach kafli (jak na mapie); angle w stopniach przeciwnie do zegara; dx, dy w metrach. */
 export interface RotateReq { poly: [number, number][]; angle: number; dx: number; dy: number; dryRun: boolean; addTiles?: boolean; connect?: boolean }
@@ -131,7 +131,7 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
   const extraPieces = new Map<Rec, string[][]>();
   const split = new Map<string, SplitSpline>();
   const ends = new Map<Rec, [number, number][]>();
-  let keptWhole = 0;
+  let keptWhole = 0, rough = 0;
   // bez pliku .sli nie wiemy, czy spline ma ścieżkę, więc nie da się przeliczyć numerów w trasach
   const known = all.map((recs) => recs.every((r) => r.index < 0 || sli(r.lines[2]?.trim()) !== null));
   const hasRoutes = fs.existsSync(path.join(mapDir, 'TTData'));
@@ -139,7 +139,8 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
     if (!warp || (hasRoutes && !known[r.tile])) return null;
     const v = (i: number) => Number(r.lines[i]);
     const text = sli(r.lines[2].trim()), mirror = r.lines.some((l) => l.trim() === 'mirror');
-    const pieces = fitSpline({ x: ox, y: oy, heading: v(9), length: v(10), radius: v(11) }, warp, profileEdges(text, mirror));
+    const pieces = fitSpline({ x: ox, y: oy, heading: v(9), length: v(10), radius: v(11) }, warp, profileEdges(text, mirror), isCurb(text) && !sliHasVehiclePath(text));
+    if (pieces.some((p) => p.rough)) rough++;
     if (!pieces.length) return null;
     const to = tileAt(pieces[0].x, pieces[0].y);
     if (to < 0 || (hasRoutes && known[to] === false)) return null;
@@ -279,10 +280,16 @@ export async function rotateArea(mapDir: string, req: RotateReq, onProgress: (la
         if (dist(te[1]) < dist(te[0])) set(docs[ti]!, r.lines, field, t.ids.at(-1)!);
       }
     }
+    const changedIds = new Set([...split.values()].flatMap((s) => s.ids));
+    const joined = out.flatMap((recs, ti) => recs.filter((r) => r.index >= 0).map((r) => ({
+      lines: r.lines, ti, x: tiles[ti].x * 300 + Number(r.lines[6]), y: tiles[ti].y * 300 + Number(r.lines[8]), changed: changedIds.has(r.lines[3].trim()),
+    })));
+    for (const r of matchSkew(joined, num)) docs[r.ti]!.changed = true;
     if (nextAt >= 0) set(cfg, cfg.lines, nextAt + 1, String(nextId));
     const pieces = [...split.values()].filter((s) => s.ids.length > 1);
     if (pieces.length) rep.warnings.push(`Dla płynnych łuków podzielono ${pieces.length} splinów na ${pieces.reduce((n, s) => n + s.ids.length, 0)} kawałków.`);
   }
+  if (rough) rep.warnings.push(`${rough} splinów nie dało się dopasować bez ostrego łuku — obejrzyj je albo przesuń punkt mniej.`);
   if (keptWhole) rep.warnings.push(`${keptWhole} splinów zostało w całości (brak pliku .sli) — sprawdź ich styki.`);
   if (req.connect) {
     await step(85, 90, 'Łączenie jezdni', 0);

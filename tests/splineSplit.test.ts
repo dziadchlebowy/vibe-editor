@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fitSpline, pieceRecords, splitStations, splitTrack } from '../src/main/core/splineSplit.ts';
+import { fitSpline, isCurb, matchSkew, pieceRecords, splitStations, splitTrack } from '../src/main/core/splineSplit.ts';
 import { angDiff, arcEnd } from '../src/shared/arcs.ts';
 
 const near = (a: number, b: number, eps = 0.01) => assert.ok(Math.abs(a - b) < eps, `${a} != ${b}`);
@@ -42,4 +42,28 @@ test('trasy: wpis dzielonego splinu rozpada się na kawałki, przystanek trafia 
   const ttp = ['[station]', '100', '2', 'X', '0', '1', '80', '50', '10'];
   assert.ok(splitStations(ttp, res.map, res.oldLengths));
   assert.deepEqual([ttp[2], ttp[6], ttp[7]], ['3', '80.000', '10.000']);
+});
+
+test('fitSpline: skok w deformacji nie tworzy ciasnych łuków', () => {
+  const step = (x: number, y: number): [number, number] => [x, y + Math.max(0, Math.min(3, (x - 100) * 0.6))];
+  const pieces = fitSpline({ x: 0, y: 0, heading: 90, length: 200, radius: 0 }, step, [0]);
+  for (const p of pieces) if (!p.rough && p.radius) assert.ok(Math.abs(p.radius) >= 39.9, String(p.radius));
+});
+
+test('krawężnik: rozpoznanie po ściance i gęste cięcie', () => {
+  const face = '[profile]\n0\n[profilepnt]\n1\n0.25\n0\n0\n[profilepnt]\n1\n0.1\n1\n0\n';
+  assert.ok(isCurb(face));
+  assert.ok(!isCurb('[profile]\n0\n[profilepnt]\n0\n0.1\n0\n0\n[profilepnt]\n4\n0.1\n1\n0\n'));
+  const pieces = fitSpline({ x: 0, y: 0, heading: 90, length: 40, radius: 0 }, (x, y) => [x, y + 2], [0], true);
+  assert.equal(pieces.length, 8);
+});
+
+test('matchSkew: prosta z prostą ta sama płaszczyzna, przy łuku zero', () => {
+  const rec = (id: string, prev: string, next: string, radius: string, s0: string, s1: string) =>
+    ['[spline]', '0', 'a.sli', id, prev, next, '0', '0', '0', '90', '10', radius, '0', '0', '0', '0', s0, s1, '0'];
+  const a = { lines: rec('1', '0', '2', '0', '0', '0.3'), x: 0, y: 0, changed: false };
+  const b = { lines: rec('2', '1', '3', '0', '0', '0.2'), x: 10, y: 0, changed: true };
+  const c = { lines: rec('3', '2', '0', '50', '0.4', '0'), x: 20, y: 0, changed: true };
+  matchSkew([a, b, c], String);
+  assert.deepEqual([a.lines[17], b.lines[16], b.lines[17], c.lines[16]], ['0.3', '-0.3', '0', '0']);
 });

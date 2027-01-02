@@ -41,8 +41,10 @@ const MAX_GAP = 10;
  * Gładka oś ulicy (Catmull-Rom przez punkty siatki): kierunek jest ciągły także w punktach, więc przebudowana
  * według niej geometria nie dostaje załamań.
  */
-export function axisCurve(points: V[]) {
+export function axisCurve(points: V[], ends: (V | undefined)[] = []) {
   const dir = (i: number): V => {
+    const fixed = i === 0 ? ends[0] : i === points.length - 1 ? ends[1] : undefined;
+    if (fixed) return fixed;
     const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)];
     const l = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
     return [(b[0] - a[0]) / l, (b[1] - a[1]) / l];
@@ -79,7 +81,7 @@ export function axisCurve(points: V[]) {
     const over = (i === 0 && t < 1e-6) || (i === chords.length - 1 && t > 1 - 1e-6) ? Math.abs(beyond) : 0;
     return { i, t, u, over, d: Math.hypot(x - q.x, y - q.y), tx: q.tx, ty: q.ty };
   };
-  return { at, project };
+  return { at, project, dir };
 }
 
 const pointsOf = (data: VibeGridData) => new Map(data.points.map((p) => [p.id, [metres(p.x), metres(p.y)] as V]));
@@ -120,7 +122,7 @@ export interface SectionFrame {
 }
 
 /** Układy ulic siatki; `widths` w kolejności streetSegments (0 = pas nierozpoznany). */
-export function sectionFrames(before: VibeGridData, after: VibeGridData, widths: number[]): SectionFrame[] {
+export function sectionFrames(before: VibeGridData, after: VibeGridData, widths: number[], arcs: PlannedArc[] = []): SectionFrame[] {
   const next = pointsOf(after);
   const prev = new Map([...next, ...pointsOf(before)]);
   let n = 0;
@@ -131,7 +133,18 @@ export function sectionFrames(before: VibeGridData, after: VibeGridData, widths:
     if (!own.some((w) => w > 0)) return [];
     // szerokość w punktach (szerszy z sąsiednich odcinków), żeby pas zmieniał się płynnie
     const node = ids.map((_id, i) => Math.max(own[i - 1] ?? 0, own[i] ?? 0));
-    const a = axisCurve(ids.map((id) => prev.get(id)!)), b = axisCurve(ids.map((id) => next.get(id)!));
+    const was = ids.map((id) => prev.get(id)!), now = ids.map((id) => next.get(id)!);
+    const a = axisCurve(was);
+    // jeśli za nieruchomym końcem ulica ma dalszy ciąg, wychodzi z niego w dawnym kierunku, żeby go nie załamać
+    const continues = (i: number): boolean => {
+      const t = a.dir(i), out = i ? 1 : -1, reach = node[i];
+      return arcs.some((arc) => [arc, arcEnd(arc)].some((p) => {
+        const x = p.x - was[i][0], y = p.y - was[i][1], ahead = (x * t[0] + y * t[1]) * out;
+        return ahead > 3 && ahead < 60 && Math.abs(x * t[1] - y * t[0]) <= reach;
+      }));
+    };
+    const fixed = (i: number) => (was[i][0] === now[i][0] && was[i][1] === now[i][1] && continues(i) ? a.dir(i) : undefined);
+    const b = axisCurve(now, [fixed(0), fixed(ids.length - 1)]);
     return [{
       at(x: number, y: number) {
         const p = a.project(x, y), q = a.at(p.i, p.t), r = b.at(p.i, p.t);

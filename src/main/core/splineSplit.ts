@@ -10,11 +10,29 @@ export interface Piece extends PlannedArc {
   /** Zakres długości oryginalnego splinu, który ten łuk zastępuje. */
   s0: number;
   s1: number;
+  /** Nie udało się dopasować bez ciasnego łuku. */
+  rough?: boolean;
 }
 
 /** Dopuszczalny błąd krawędzi profilu (m) i najkrótszy kawałek, który jeszcze dzielimy. */
 const TOLERANCE = 0.04;
 const MIN_SPLIT = 4;
+/** Krawężniki tniemy gęsto, żeby przylegały do jezdni. */
+const CURB = { length: 5, tolerance: 0.02, minSplit: 3 };
+/** Deformacja może dodać splinowi najwyżej tyle krzywizny (1/m); ciaśniejszy łuk to pętla, nie dopasowanie. */
+const MAX_BEND = 1 / 40;
+/** Krótszych łuków nie tworzymy (chyba że sam odcinek jest krótki). */
+const MIN_ARC = 1.5;
+/** Tyle wolno odejść od deformacji, żeby uniknąć ostrego łuku. */
+const MAX_SMOOTHING = 0.3;
+
+/** Krawężnik poznajemy po wysokości profilu: ma ściankę (kolejne punkty prawie nad sobą, na różnych wysokościach). */
+export function isCurb(text: string | null): boolean {
+  return (text ?? '').split(/^\s*\[profile\]\s*$/im).slice(1).some((block) => {
+    const points = block.split(/^\s*\[profilepnt\]\s*$/im).slice(1).map((p) => p.split(/\r?\n/).map((l) => l.trim()).filter(Boolean).slice(0, 2).map((v) => Number(v.replace(',', '.'))));
+    return points.some(([x, y], i) => i > 0 && Math.abs(x - points[i - 1][0]) < 0.06 && Math.abs(y - points[i - 1][1]) >= 0.05);
+  });
+}
 
 /** Skrajne krawędzie profilu .sli względem osi (po odbiciu splinu zamieniają strony). */
 export function profileEdges(text: string | null, mirror: boolean): number[] {
@@ -41,7 +59,7 @@ function offsetFrom(a: PlannedArc, x: number, y: number): number | null {
 }
 
 /** Łuki zastępujące spline po deformacji. Sąsiedzi liczą wspólny koniec z tych samych danych, więc styczna się zgadza. */
-export function fitSpline(a: PlannedArc, warp: Warp, edges: number[]): Piece[] {
+export function fitSpline(a: PlannedArc, warp: Warp, edges: number[], curb = false): Piece[] {
   const pose = (s: number) => {
     const p = along(a, s), h = rad(p.heading), e = 0.25;
     const q = warp(p.x, p.y);
@@ -53,26 +71,9 @@ export function fitSpline(a: PlannedArc, warp: Warp, edges: number[]): Piece[] {
     const o = along(a, s), c = pose(s), q = warp(...aside(o, u));
     return (q[0] - c.x) * Math.cos(rad(c.heading)) - (q[1] - c.y) * Math.sin(rad(c.heading));
   };
-  const fit = (s0: number, s1: number, depth: number): Piece[] => {
-    const arcs = biarc(pose(s0), pose(s1));
-    const split = () => [...fit(s0, (s0 + s1) / 2, depth + 1), ...fit((s0 + s1) / 2, s1, depth + 1)];
-    const can = s1 - s0 > MIN_SPLIT && depth < 7;
-    if (typeof arcs === 'string') {
-      if (can) return split();
-      const one = warpArc({ ...along(a, s0), length: s1 - s0, radius: a.radius }, warp);
-      return one ? [{ ...one, s0, s1 }] : [];
-    }
-    if (can) {
-      for (let i = 1; i < 8; i++) {
-        const s = s0 + ((s1 - s0) * i) / 8;
-        for (const u of edges) {
-          const want = u ? width(s, u) : 0;
-          const [x, y] = warp(...aside(along(a, s), u));
-          const got = arcs.flatMap((arc) => offsetFrom(arc, x, y) ?? []);
-          if (got.length && Math.min(...got.map((g) => Math.abs(g - want))) > TOLERANCE) return split();
-        }
-      }
-    }
+  const tolerance = curb ? CURB.tolerance : TOLERANCE, minSplit = curb ? CURB.minSplit : MIN_SPLIT;
+  const limit = (a.radius ? 1 / Math.abs(a.radius) : 0) + MAX_BEND;
+  const number = (arcs: PlannedArc[], s0: number, s1: number): Piece[] => {
     const total = arcs.reduce((n, p) => n + p.length, 0);
     let done = 0;
     return arcs.map((p) => {
@@ -81,12 +82,43 @@ export function fitSpline(a: PlannedArc, warp: Warp, edges: number[]): Piece[] {
       return { ...p, s0: from, s1: s0 + ((s1 - s0) * done) / total };
     });
   };
+  /** Największe odejście łuków od zdeformowanych krawędzi profilu. */
+  const deviation = (arcs: PlannedArc[], s0: number, s1: number): number => {
+    let worst = 0;
+    for (let i = 1; i < 8; i++) {
+      const s = s0 + ((s1 - s0) * i) / 8;
+      for (const u of edges) {
+        const want = u ? width(s, u) : 0;
+        const [x, y] = warp(...aside(along(a, s), u));
+        const got = arcs.flatMap((arc) => offsetFrom(arc, x, y) ?? []);
+        if (got.length) worst = Math.max(worst, Math.min(...got.map((g) => Math.abs(g - want))));
+      }
+    }
+    return worst;
+  };
+  const fit = (s0: number, s1: number, depth: number): Piece[] => {
+    const arcs = biarc(pose(s0), pose(s1));
+    const shortest = Math.min(MIN_ARC, (s1 - s0) / 3);
+    const ok = typeof arcs !== 'string' && arcs.every((p) => (!p.radius || 1 / Math.abs(p.radius) <= limit) && p.length >= shortest);
+    const off = typeof arcs === 'string' ? Infinity : deviation(arcs, s0, s1);
+    const own = ok ? number(arcs as PlannedArc[], s0, s1) : null;
+    if (own && off <= tolerance && !(curb && s1 - s0 > CURB.length)) return own;
+    if (s1 - s0 > minSplit && depth < 8) {
+      const parts = [...fit(s0, (s0 + s1) / 2, depth + 1), ...fit((s0 + s1) / 2, s1, depth + 1)];
+      // jeśli cięcie kończy się ostrymi łukami, lepszy jest łagodny łuk odchodzący od deformacji najwyżej o MAX_SMOOTHING
+      return own && off <= MAX_SMOOTHING && parts.some((p) => p.rough) ? own : parts;
+    }
+    if (own && off <= MAX_SMOOTHING) return own;
+    // łagodnie się nie da: trzymamy się deformacji (jezdnia i sąsiedzi muszą się zgadzać), ale o tym mówimy
+    const one = typeof arcs === 'string' ? warpArc({ ...along(a, s0), length: s1 - s0, radius: a.radius }, warp) : null;
+    return number(typeof arcs === 'string' ? (one ? [one] : []) : arcs, s0, s1).map((p) => ({ ...p, rough: true }));
+  };
   const pieces = fit(0, a.length, 0);
   // sąsiednie kawałki o tym samym łuku łączymy z powrotem
   const out: Piece[] = [];
   for (const p of pieces) {
     const q = out.at(-1);
-    const same = q && (q.radius ? Math.abs(p.radius / q.radius - 1) < 0.002 : !p.radius) && angDiff(arcEnd(q).heading, p.heading) < 0.05;
+    const same = !curb && q && !q.rough === !p.rough && (q.radius ? Math.abs(p.radius / q.radius - 1) < 0.002 : !p.radius) && angDiff(arcEnd(q).heading, p.heading) < 0.05;
     if (same) (q.length += p.length, (q.s1 = p.s1));
     else out.push({ ...p });
   }
@@ -122,10 +154,18 @@ export function pieceRecords(lines: string[], pieces: Piece[], ids: string[], ti
     set(12, num(slope(p.s0) * k));
     set(13, num(slope(p.s1) * k));
     if (h) set(14, num(height(p.s1) - height(p.s0)));
-    for (const [from, to] of ends) {
+    ends.forEach(([from, to], pair) => {
       const a = v(from), b = v(to);
-      if (a !== b) (set(from, num(a + ((b - a) * p.s0) / L)), set(to, num(a + ((b - a) * p.s1) / L)));
-    }
+      if (pair === 1 && p.radius) {
+        if (a || b) (set(from, '0'), set(to, '0')); // na łuku skos zawsze 0
+      } else if (a !== b) {
+        // skos końca ma w OMSI przeciwny znak niż początku: ta sama płaszczyzna to start = −end
+        const last = pair === 1 ? -b : b;
+        const at = (s: number) => a + ((last - a) * s) / L;
+        set(from, num(at(p.s0)));
+        set(to, num(pair === 1 ? -at(p.s1) || 0 : at(p.s1)));
+      }
+    });
     if (p.s0 > 0 && Number.isFinite(v(offsetAt))) set(offsetAt, num(v(offsetAt) + p.s0));
     return out;
   });
@@ -237,4 +277,40 @@ export function splitAttachment(lines: string[], pieces: Piece[], nextId: () => 
     if (count > 1) out[12] = num((list.at(-1)! - list[0]) * k);
     return { piece, lines: out };
   });
+}
+
+export interface Joined { lines: string[]; x: number; y: number; changed: boolean }
+
+/**
+ * Skosy na stykach z udziałem przebudowanych splinów: przy łuku po obu stronach 0, między prostymi ta sama płaszczyzna
+ * cięcia (koniec→początek: przeciwne znaki, jak w plikach OMSI). Zwraca rekordy, które zmieniono.
+ */
+export function matchSkew<T extends Joined>(records: T[], num: (v: number) => string): Set<T> {
+  const byId = new Map(records.map((r) => [r.lines[3].trim(), r]));
+  const arc = (r: T) => ({ x: r.x, y: r.y, heading: Number(r.lines[9]), length: Number(r.lines[10]), radius: Number(r.lines[11]) });
+  const point = (r: T, end: number) => (end ? arcEnd(arc(r)) : arc(r));
+  const field = (r: T, end: number) => (r.lines[0].trim().toLowerCase() === '[spline_h]' ? 17 : 16) + end;
+  const touched = new Set<T>();
+  const set = (r: T, end: number, value: number) => {
+    const at = field(r, end);
+    if (r.lines[at] === undefined || Math.abs(Number(r.lines[at]) - value) < 1e-6) return;
+    r.lines[at] = num(value || 0);
+    touched.add(r);
+  };
+  for (const a of records) for (const end of [0, 1]) {
+    const b = byId.get(a.lines[4 + end]?.trim());
+    if (!b || b === a || !(a.changed || b.changed)) continue;
+    const here = point(a, end);
+    const near = [0, 1].map((e) => { const p = point(b, e); return Math.hypot(p.x - here.x, p.y - here.y); });
+    const other = near[0] <= near[1] ? 0 : 1;
+    if (near[other] > 0.5) continue;
+    if (arc(a).radius || arc(b).radius) (set(a, end, 0), set(b, other, 0));
+    else {
+      const sign = end !== other ? -1 : 1;
+      // wzorem jest spline, którego nie przebudowano
+      if (a.changed && !b.changed) set(a, end, sign * Number(b.lines[field(b, other)]));
+      else set(b, other, sign * Number(a.lines[field(a, end)]));
+    }
+  }
+  return touched;
 }
